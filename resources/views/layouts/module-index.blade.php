@@ -11,7 +11,10 @@
                 <div class="sub">@hasSection('summary') @yield('summary') @else {{ $items->total() }} total @endif</div>
             </div>
             <div class="ms-auto d-flex gap-2">
-                <a href="{{ route('categories.index', $module) }}" class="btn btn-soft"><i class="bi bi-folder2 me-1"></i>Categories</a>
+                @yield('head-actions')
+                @if (empty($cfg['flat']))
+                    <a href="{{ route('categories.index', $module) }}" class="btn btn-soft"><i class="bi bi-folder2 me-1"></i>Categories</a>
+                @endif
                 <a href="{{ route($module . '.items.create') }}" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i>Add {{ strtolower($cfg['item_singular']) }}</a>
             </div>
         </div>

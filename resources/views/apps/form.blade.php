@@ -39,6 +39,7 @@
                     <div class="col-12">
                         @include('partials.switch-row', ['name' => 'status', 'title' => 'Active', 'desc' => 'Inactive apps get "Invalid package name" from every API.', 'checked' => old('status', $app->status)])
                     </div>
+                    @include('apps._categories-field')
                 </div>
             </div>
             <div class="form-actions">
@@ -47,6 +48,8 @@
             </div>
         </form>
     </div>
+
+    @include('apps._categories-modal')
 
     @if (session('app_exists'))
         @push('scripts')

@@ -18,9 +18,9 @@ abstract class BaseCategory extends Model
     /** @var class-string<BaseItem> */
     protected static string $itemModel;
 
-    protected $fillable = ['name', 'image', 'orientation', 'status', 'sort_order'];
+    protected $fillable = ['name', 'image', 'orientation', 'is_paid', 'status', 'sort_order'];
 
-    protected $casts = ['status' => 'boolean', 'sort_order' => 'integer'];
+    protected $casts = ['status' => 'boolean', 'is_paid' => 'boolean', 'sort_order' => 'integer'];
 
     /** Manual order first (0 = unordered → newest first). */
     public function scopeOrdered(Builder $q): Builder
@@ -81,6 +81,10 @@ abstract class BaseCategory extends Model
         ];
         if (array_key_exists('orientation', $this->attributes)) {
             $data['orientation'] = $this->orientation ?: 'portrait';
+        }
+        // Only modules with a category-level Free/Paid flag (e.g. Sticker) carry this column.
+        if (array_key_exists('is_paid', $this->attributes)) {
+            $data['is_paid'] = (bool) $this->is_paid;
         }
 
         return $data;

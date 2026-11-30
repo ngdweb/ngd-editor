@@ -36,7 +36,11 @@
                         </div>
                     </div>
                     <div class="mod-stats">
-                        <div><b>{{ $m['categories'] }}</b><span>Categories</span></div>
+                        @if (!empty($m['flat']))
+                            <div><b>{{ $m['apps_using'] }}</b><span>Apps</span></div>
+                        @else
+                            <div><b>{{ $m['categories'] }}</b><span>Categories</span></div>
+                        @endif
                         <div><b>{{ $m['items'] }}</b><span>{{ !empty($m['gallery']) ? 'Images' : 'Items' }}</span></div>
                         <div><b>{{ $m['active'] }}</b><span>Active</span></div>
                     </div>

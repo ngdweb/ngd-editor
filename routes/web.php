@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\AppController;
 use App\Http\Controllers\Admin\AuthController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\FilterController;
 use App\Http\Controllers\Admin\SecureMediaController;
 use App\Http\Controllers\Admin\VideoTemplateController;
 use App\Http\Controllers\PublicMediaController;
@@ -42,7 +43,7 @@ Route::middleware('auth')->group(function () {
         Route::resource('apps', AppController::class)->except('show')->parameters(['apps' => 'id']);
 
         // ── Categories (one controller for every module) ─────────────────
-        Route::prefix('{module}/categories')->whereIn('module', ModuleRegistry::keys())
+        Route::prefix('{module}/categories')->whereIn('module', ModuleRegistry::categoryKeys())
             ->name('categories.')->controller(CategoryController::class)->group(function () {
                 Route::get('/', 'index')->name('index');
                 Route::post('reorder', 'reorder')->name('reorder');
@@ -69,6 +70,10 @@ Route::middleware('auth')->group(function () {
         }
 
         Route::post('ai-video/videos/{id}/thumbnail', [AiVideoController::class, 'saveThumbnail'])->name('ai-video.items.thumbnail');
+
+        // Filter: bulk import from the old app's CSV.
+        Route::get('filter/filters/import', [FilterController::class, 'import'])->name('filter.items.import');
+        Route::post('filter/filters/import', [FilterController::class, 'importStore'])->name('filter.items.import.store');
     });
 
     // Preview player for a video template, proxied so the real upload path stays hidden.

@@ -5,8 +5,12 @@ namespace App\Support;
 use App\Http\Controllers\Admin\AiImageController;
 use App\Http\Controllers\Admin\AiVideoController;
 use App\Http\Controllers\Admin\BabyBackdropController;
+use App\Http\Controllers\Admin\DoodleController;
 use App\Http\Controllers\Admin\DynamicFrameController;
+use App\Http\Controllers\Admin\FilterController;
+use App\Http\Controllers\Admin\FontController;
 use App\Http\Controllers\Admin\FrameController;
+use App\Http\Controllers\Admin\StickerController;
 use App\Http\Controllers\Admin\TemplateController;
 use App\Http\Controllers\Admin\VideoTemplateController;
 use App\Models\AiImage;
@@ -15,10 +19,16 @@ use App\Models\AiVideo;
 use App\Models\AiVideoCategory;
 use App\Models\BabyBackdrop;
 use App\Models\BabyBackdropCategory;
+use App\Models\Doodle;
 use App\Models\DynamicFrame;
 use App\Models\DynamicFrameCategory;
+use App\Models\Filter;
+use App\Models\FilterCategory;
+use App\Models\Font;
 use App\Models\Frame;
 use App\Models\FrameCategory;
+use App\Models\Sticker;
+use App\Models\StickerCategory;
 use App\Models\Template;
 use App\Models\TemplateCategory;
 use App\Models\VideoTemplate;
@@ -118,6 +128,55 @@ class ModuleRegistry
                 'item_singular'   => 'AI Video',
                 'api_items'       => 'getAiVideosByCategory',
             ],
+            // ── Ported from AI-collage-maker ────────────────────────────────
+            'sticker' => [
+                'title'           => 'Sticker',
+                'icon'            => 'bi-emoji-smile',
+                'category_model'  => StickerCategory::class,
+                'item_model'      => Sticker::class,
+                'item_controller' => StickerController::class,
+                'item_slug'       => 'stickers',
+                'item_title'      => 'Stickers',
+                'item_singular'   => 'Sticker',
+                'api_items'       => 'getStickersByCategory',
+                'gallery'         => true,
+                'category_paid'   => true, // a sticker pack is Free or Paid as a whole
+            ],
+            // Font and Doodle are FLAT (no categories, as in AI-collage-maker): apps pick the
+            // items directly and the API is one call — POST {module}/{api_items}.
+            'font' => [
+                'title'           => 'Font',
+                'icon'            => 'bi-fonts',
+                'flat'            => true,
+                'item_model'      => Font::class,
+                'item_controller' => FontController::class,
+                'item_slug'       => 'fonts',
+                'item_title'      => 'Fonts',
+                'item_singular'   => 'Font',
+                'api_items'       => 'getFonts',
+            ],
+            'doodle' => [
+                'title'           => 'Doodle',
+                'icon'            => 'bi-brush',
+                'flat'            => true,
+                'item_model'      => Doodle::class,
+                'item_controller' => DoodleController::class,
+                'item_slug'       => 'doodles',
+                'item_title'      => 'Doodles',
+                'item_singular'   => 'Doodle',
+                'api_items'       => 'getDoodles',
+            ],
+            'filter' => [
+                'title'           => 'Filter',
+                'icon'            => 'bi-sliders',
+                'category_model'  => FilterCategory::class,
+                'item_model'      => Filter::class,
+                'item_controller' => FilterController::class,
+                'item_slug'       => 'filters',
+                'item_title'      => 'Filters',
+                'item_singular'   => 'Filter',
+                'api_items'       => 'getFiltersByCategory',
+            ],
         ];
     }
 
@@ -126,11 +185,31 @@ class ModuleRegistry
         return array_keys(static::all());
     }
 
+    /** Modules that have categories (Category screens, getCategories API). */
+    public static function categoryKeys(): array
+    {
+        return array_keys(array_filter(static::all(), fn ($cfg) => empty($cfg['flat'])));
+    }
+
+    /** Flat modules: no categories, apps pick the items directly. */
+    public static function isFlat(string $key): bool
+    {
+        return !empty(static::get($key)['flat']);
+    }
+
+    /** What an app is linked to in a module: its categories, or (flat modules) its items. */
+    public static function linkModel(string $key): string
+    {
+        $cfg = static::get($key);
+
+        return $cfg['category_model'] ?? $cfg['item_model'];
+    }
+
     /** Module key for a category OR item model class (used to rebuild file paths). */
     public static function moduleFor(string $modelClass): ?string
     {
         foreach (static::all() as $key => $cfg) {
-            if ($cfg['category_model'] === $modelClass || $cfg['item_model'] === $modelClass) {
+            if (($cfg['category_model'] ?? null) === $modelClass || $cfg['item_model'] === $modelClass) {
                 return $key;
             }
         }

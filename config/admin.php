@@ -42,7 +42,8 @@ return [
     // Token lifetime (seconds) for click-to-play / download media.
     'long_ttl' => 3600,
 
-    'long_lived_ext' => ['mp4', 'mov', 'webm', 'zip'],
+    'long_lived_ext' => ['mp4', 'mov', 'webm', 'zip', 'ttf', 'otf'],
 
-    'media_ext' => ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'mp4', 'mov', 'webm', 'zip'],
+    // Fonts (ttf/otf) are included so font URLs are protected like every other upload.
+    'media_ext' => ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'mp4', 'mov', 'webm', 'zip', 'ttf', 'otf'],
 ];

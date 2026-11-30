@@ -40,6 +40,13 @@
             <div class="nav-label">Modules</div>
             @foreach ($modulesNav as $key => $m)
                 @php $open = $current === $key; @endphp
+                @if (!empty($m['flat']))
+                    {{-- Flat module (Font, Doodle): no categories → one direct link, like the old app. --}}
+                    <a href="{{ route($key . '.items.index') }}" class="nav-link-x {{ request()->routeIs($key . '.items.*') ? 'active' : '' }}">
+                        <i class="bi {{ $m['icon'] }}"></i><span>{{ $m['title'] }}</span>
+                    </a>
+                    @continue
+                @endif
                 <div class="nav-group {{ $open ? 'open' : '' }}">
                     <button type="button" class="nav-link-x nav-toggle" data-bs-toggle="collapse" data-bs-target="#nav-{{ $key }}" aria-expanded="{{ $open ? 'true' : 'false' }}">
                         <i class="bi {{ $m['icon'] }}"></i><span>{{ $m['title'] }}</span><i class="bi bi-chevron-down caret"></i>

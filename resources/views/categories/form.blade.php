@@ -7,7 +7,7 @@
         <div class="panel-head">
             <div>
                 <h2>{{ $category->exists ? $category->name : 'New ' . strtolower($cfg['title']) . ' category' }}</h2>
-                <div class="sub">Category name, image and the apps it is served to (pick one or many).</div>
+                <div class="sub">Category name and image. Which apps get it is chosen from the App screen.</div>
             </div>
             <a href="{{ route('categories.index', $module) }}" class="btn btn-light border ms-auto"><i class="bi bi-arrow-left me-1"></i>Back</a>
         </div>
@@ -19,42 +19,29 @@
                 @include('partials.errors')
                 <div class="row g-3">
                     <div class="col-12">
-                        @php $selectedApps = old('app_ids', $category->exists ? $category->apps->pluck('id')->all() : []); @endphp
-                        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
-                            <label class="form-label mb-1">Apps <span class="req">*</span> <span class="text-muted fw-normal">— this category is served to every app you tick</span></label>
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="chip chip-brand" id="app-count">0 selected</span>
-                                @if ($apps->count() > 1)
-                                    <button type="button" class="btn btn-sm btn-link p-0" data-apps-all>Select all</button>
-                                    <span class="text-muted">·</span>
-                                    <button type="button" class="btn btn-sm btn-link p-0" data-apps-none>Clear</button>
+                        {{-- Apps are assigned from the App form (Apps → Add/Edit → Categories), not here. --}}
+                        <div class="cat-apps-info">
+                            <i class="bi bi-phone"></i>
+                            <div>
+                                @if ($category->exists && $category->apps->isNotEmpty())
+                                    <div class="fw-semibold mb-1">Served to {{ $category->apps->count() }} {{ \Illuminate\Support\Str::plural('app', $category->apps->count()) }}</div>
+                                    <div class="app-chips">
+                                        @foreach ($category->apps as $a)
+                                            <span class="chip chip-brand" title="{{ $a->package_name }}">{{ $a->app_name }}</span>
+                                        @endforeach
+                                    </div>
+                                @elseif ($category->exists)
+                                    <div class="fw-semibold">Not assigned to any app yet</div>
+                                    <div class="text-muted small">It is hidden from every API until an app selects it.</div>
+                                @else
+                                    <div class="fw-semibold">Apps are chosen from the App screen</div>
+                                    <div class="text-muted small">Save this category, then open <b>Apps → Add / Edit app → Categories</b> and select it for each app.</div>
+                                @endif
+                                @if ($category->exists)
+                                    <div class="text-muted small mt-1">To change which apps get it, use <a href="{{ route('apps.index') }}">Apps → Edit app → Categories</a>.</div>
                                 @endif
                             </div>
                         </div>
-                        @error('app_ids')<div class="text-danger small mb-1">{{ $message }}</div>@enderror
-                        @if ($apps->isEmpty())
-                            <div class="hint text-warning"><i class="bi bi-exclamation-triangle"></i> No apps yet — <a href="{{ route('apps.create') }}">add an app</a> first.</div>
-                        @else
-                            @if ($apps->count() > 6)
-                                <div class="app-search">
-                                    <i class="bi bi-search"></i>
-                                    <input type="text" id="app-search" class="form-control" placeholder="Search app or package name…" autocomplete="off">
-                                </div>
-                            @endif
-                            <div class="app-picker {{ $apps->count() > 6 ? 'app-picker-scroll' : '' }}" id="app-picker">
-                                @foreach ($apps as $a)
-                                    <label class="app-option" data-search="{{ strtolower($a->app_name . ' ' . $a->package_name) }}">
-                                        <input type="checkbox" name="app_ids[]" value="{{ $a->id }}" @checked(in_array($a->id, $selectedApps))>
-                                        <span class="app-option-body">
-                                            <span class="app-option-name">{{ $a->app_name }}</span>
-                                            <span class="app-option-pkg mono">{{ $a->package_name }}</span>
-                                        </span>
-                                        <i class="bi bi-check-circle-fill app-option-check"></i>
-                                    </label>
-                                @endforeach
-                            </div>
-                            <div id="app-noresult" class="text-muted small mt-2" hidden><i class="bi bi-search me-1"></i>No apps match your search.</div>
-                        @endif
                     </div>
                     <div class="col-md-6">
                         <label class="form-label" for="name">Category name <span class="req">*</span></label>
@@ -70,6 +57,13 @@
                                     <label class="btn btn-outline-secondary flex-fill" for="o_{{ $o }}"><i class="bi bi-{{ $icon }} me-1"></i>{{ ucfirst($o) }}</label>
                                 @endforeach
                             </div>
+                        </div>
+                    @endif
+
+                    @if (!empty($cfg['category_paid']))
+                        <div class="col-md-6">
+                            <label class="form-label">Type</label>
+                            @include('partials.switch-row', ['name' => 'is_paid', 'title' => 'Paid ' . strtolower($cfg['item_title']), 'desc' => 'The whole category is paid · returned as is_paid: true in the API.', 'checked' => old('is_paid', $category->is_paid)])
                         </div>
                     @endif
 
@@ -92,44 +86,11 @@
     </div>
 @endsection
 
-@push('scripts')
-<script>
-    (function () {
-        const picker = document.getElementById('app-picker');
-        if (!picker) return;
-        const boxes = () => [...picker.querySelectorAll('input[type=checkbox]')];
-        const countEl = document.getElementById('app-count');
-        const search = document.getElementById('app-search');
-        const noRes = document.getElementById('app-noresult');
 
-        function updateCount() {
-            if (countEl) countEl.textContent = boxes().filter((b) => b.checked).length + ' selected';
-        }
-
-        // Select all / Clear — "Select all" ticks only the apps currently shown by the search.
-        document.querySelector('[data-apps-all]')?.addEventListener('click', () => {
-            picker.querySelectorAll('.app-option:not([hidden]) input').forEach((b) => (b.checked = true));
-            updateCount();
-        });
-        document.querySelector('[data-apps-none]')?.addEventListener('click', () => {
-            boxes().forEach((b) => (b.checked = false));
-            updateCount();
-        });
-        picker.addEventListener('change', updateCount);
-
-        // Filter the picker as you type.
-        search?.addEventListener('input', () => {
-            const q = search.value.trim().toLowerCase();
-            let visible = 0;
-            picker.querySelectorAll('.app-option').forEach((opt) => {
-                const hit = !q || (opt.dataset.search || '').includes(q);
-                opt.hidden = !hit;
-                if (hit) visible++;
-            });
-            if (noRes) noRes.hidden = visible > 0;
-        });
-
-        updateCount();
-    })();
-</script>
+@push('styles')
+<style>
+    .cat-apps-info { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 12px;
+                     background: var(--brand-soft, #eef2ff); border: 1px solid rgba(79, 70, 229, .15); }
+    .cat-apps-info > .bi { font-size: 1.2rem; color: var(--brand, #4f46e5); margin-top: 2px; }
+</style>
 @endpush

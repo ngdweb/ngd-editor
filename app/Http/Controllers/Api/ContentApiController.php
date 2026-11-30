@@ -11,10 +11,11 @@ use Illuminate\Support\Facades\Validator;
 
 /**
  * Two POST endpoints per module:
- *   /api/v1/{module}/getCategories        body: package_name (+ optional platform)
+ *   /api/v1/{module}/getCategories        body: package_name, platform (android|ios)
  *   /api/v1/{module}/get...ByCategory     body: category_id
  * getCategories is app-scoped (only the package's own categories). The items
  * endpoint is addressed by category id alone — the app already got its ids there.
+ * Flat modules (Font, Doodle) have one endpoint instead — see flatItems().
  */
 class ContentApiController extends Controller
 {
@@ -22,10 +23,7 @@ class ContentApiController extends Controller
     {
         $cfg = ModuleRegistry::get($module);
 
-        if ($error = $this->validate($request, [
-            'package_name' => 'required|string|max:191',
-            'platform'     => 'nullable|string|in:android,ios',
-        ])) {
+        if ($error = $this->checkAppRequest($request)) {
             return $error;
         }
         if (!$app = $this->app($request)) {
@@ -104,9 +102,63 @@ class ContentApiController extends Controller
             'category' => [
                 'id'   => $category->id,
                 'name' => $category->name,
-            ] + (!empty($cfg['category_orientation']) ? ['orientation' => $category->orientation ?: 'portrait'] : []),
+            ] + (!empty($cfg['category_orientation']) ? ['orientation' => $category->orientation ?: 'portrait'] : [])
+              + (!empty($cfg['category_paid']) ? ['is_paid' => (bool) $category->is_paid] : []),
             'total'    => $data->count(),
             'data'     => $data,
+        ]);
+    }
+
+    /**
+     * Flat modules (Font, Doodle — no categories, as in AI-collage-maker): one call returns
+     * every active item the app selected.  POST /api/v1/{module}/{api_items}
+     * body: package_name, platform (android|ios)
+     */
+    public function flatItems(Request $request, string $module): JsonResponse
+    {
+        $cfg = ModuleRegistry::get($module);
+
+        if ($error = $this->checkAppRequest($request)) {
+            return $error;
+        }
+        if (!$app = $this->app($request)) {
+            return $this->fail('Invalid package name.', 404);
+        }
+
+        // Newest added / most recently edited first — identical to the admin list.
+        $data = $cfg['item_model']::query()
+            ->whereHas('apps', fn ($a) => $a->where('apps.id', $app->id))
+            ->active()
+            ->orderByDesc('updated_at')->orderByDesc('id')
+            ->get()->map->toApiArray()->values();
+
+        $what = strtolower($cfg['item_title']);
+
+        return response()->json([
+            'status'  => true,
+            'message' => $data->isEmpty() ? "No {$what} found." : "{$cfg['item_title']} fetched successfully.",
+            'app'     => ['app_name' => $app->app_name, 'package_name' => $app->package_name],
+            'total'   => $data->count(),
+            'data'    => $data,
+        ]);
+    }
+
+    /**
+     * package_name + platform are required wherever the app is looked up. The same package
+     * can be registered separately for Android and iOS; any letter case is accepted.
+     */
+    private function checkAppRequest(Request $request): ?JsonResponse
+    {
+        if (is_string($request->input('platform'))) {
+            $request->merge(['platform' => strtolower(trim($request->input('platform')))]);
+        }
+
+        return $this->validate($request, [
+            'package_name' => 'required|string|max:191',
+            'platform'     => 'required|string|in:android,ios',
+        ], [
+            'platform.required' => 'The platform field is required. Send "android" or "ios".',
+            'platform.in'       => 'The platform must be "android" or "ios".',
         ]);
     }
 
@@ -114,17 +166,16 @@ class ContentApiController extends Controller
     {
         $platform = $request->input('platform');
 
+        // Match the exact build: the same package may be registered for Android AND iOS.
         return MobileApp::where('package_name', trim((string) $request->input('package_name')))
-            // When the app sends its platform, match that exact build; the same
-            // package may be registered separately for Android and iOS.
-            ->when(in_array($platform, ['android', 'ios'], true), fn ($q) => $q->where('platform', $platform))
+            ->where('platform', $platform)
             ->where('status', true)
             ->first();
     }
 
-    private function validate(Request $request, array $rules): ?JsonResponse
+    private function validate(Request $request, array $rules, array $messages = []): ?JsonResponse
     {
-        $v = Validator::make($request->all(), $rules);
+        $v = Validator::make($request->all(), $rules, $messages);
 
         return $v->fails() ? $this->fail($v->errors()->first(), 422) : null;
     }

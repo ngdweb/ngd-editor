@@ -11,13 +11,17 @@ class Schemas
      * A category belongs to MANY apps (via the polymorphic app_category pivot),
      * so the category tables no longer carry an app_id.
      */
-    public static function category(Blueprint $t, bool $orientation = false): void
+    public static function category(Blueprint $t, bool $orientation = false, bool $paid = false): void
     {
         $t->id();
         $t->string('name', 150);
         $t->string('image')->nullable();
         if ($orientation) {
             $t->string('orientation', 20)->default('portrait');
+        }
+        if ($paid) {
+            // Category-level Free/Paid (e.g. a sticker pack is free or pro as a whole).
+            $t->boolean('is_paid')->default(false);
         }
         $t->boolean('status')->default(true);
         // Manual order (set from the "Index" popup). 0 = unordered → shows first (newest).

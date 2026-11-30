@@ -18,9 +18,15 @@ class DashboardController extends Controller
                 ? $cfg['item_model']::all(['images'])->sum(fn ($r) => count($r->images ?? []))
                 : $cfg['item_model']::count();
 
+            $flat = !empty($cfg['flat']);
             $modules[$key] = $cfg + [
                 'key'        => $key,
-                'categories' => $cfg['category_model']::count(),
+                // Flat modules (Font, Doodle) have no categories — show how many apps use them instead.
+                'categories' => $flat ? null : $cfg['category_model']::count(),
+                'apps_using' => $flat
+                    ? \Illuminate\Support\Facades\DB::table('app_category')
+                        ->where('category_type', (new $cfg['item_model'])->getMorphClass())->distinct()->count('app_id')
+                    : null,
                 'items'      => $items,
                 'active'     => $cfg['item_model']::where('status', true)->count(),
             ];

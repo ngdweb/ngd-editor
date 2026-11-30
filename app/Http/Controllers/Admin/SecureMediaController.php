@@ -13,7 +13,7 @@ class SecureMediaController extends Controller
     private const MIME = [
         'png' => 'image/png', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'gif' => 'image/gif',
         'webp' => 'image/webp', 'svg' => 'image/svg+xml', 'mp4' => 'video/mp4', 'webm' => 'video/webm',
-        'mov' => 'video/quicktime', 'zip' => 'application/zip',
+        'mov' => 'video/quicktime', 'zip' => 'application/zip', 'ttf' => 'font/ttf', 'otf' => 'font/otf',
     ];
 
     public function __invoke(Request $request): BinaryFileResponse

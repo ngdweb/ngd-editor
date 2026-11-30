@@ -109,6 +109,70 @@ class AdminModulesTest extends TestCase
         return new UploadedFile($path, $name . '.webp', 'image/webp', null, true);
     }
 
+    /**
+     * Link categories to an app the way the admin does it now: App form → Categories popup →
+     * Save. Keeps the app's other modules as they are and sets $module to exactly $ids.
+     */
+    private function assignCategories(MobileApp $app, string $module, array $ids)
+    {
+        $categories = [];
+        foreach (ModuleRegistry::keys() as $key) {
+            $categories[$key] = $app->categoriesOf($key)->get()->modelKeys();
+        }
+        $categories[$module] = $ids;
+        $app->refresh();
+
+        return $this->put("/apps/{$app->id}", [
+            'app_name' => $app->app_name, 'package_name' => $app->package_name, 'platform' => $app->platform,
+            'status' => $app->status ? 1 : 0, 'categories_submitted' => 1, 'categories' => $categories,
+        ]);
+    }
+
+    /**
+     * Older tests create a category "for apps" in one go. The category form no longer picks
+     * apps, so post it without them, then link the apps directly (App-form linking itself is
+     * covered by assignCategories() / the App tests).
+     */
+    private function postCategory(string $url, array $data)
+    {
+        $appIds = $data['app_ids'] ?? [];
+        unset($data['app_ids']);
+        $model  = ModuleRegistry::get(explode('/', trim($url, '/'))[0])['category_model'];
+        $lastId = (int) $model::max('id');
+
+        $response = $this->post($url, $data);
+        if ($appIds && ($category = $model::where('id', '>', $lastId)->latest('id')->first())) {
+            $category->apps()->syncWithoutDetaching($appIds);
+        }
+
+        return $response;
+    }
+
+    /** A stand-in font file (only the extension is checked, like the real upload rule). */
+    private function font(string $name = 'Pacifico.ttf'): UploadedFile
+    {
+        $path = tempnam(sys_get_temp_dir(), 'font');
+        file_put_contents($path, "\x00\x01\x00\x00" . str_repeat("\x00", 64)); // TrueType magic + padding
+
+        return new UploadedFile($path, $name, 'font/ttf', null, true);
+    }
+
+    /** A CSV upload built from rows (first row = header). */
+    private function csv(array $rows, string $name = 'filters.csv', bool $bom = false): UploadedFile
+    {
+        $path = tempnam(sys_get_temp_dir(), 'csv');
+        $fh   = fopen($path, 'w');
+        if ($bom) {
+            fwrite($fh, "\xEF\xBB\xBF");
+        }
+        foreach ($rows as $row) {
+            fputcsv($fh, $row);
+        }
+        fclose($fh);
+
+        return new UploadedFile($path, $name, 'text/csv', null, true);
+    }
+
     /** Payload that creates one valid item for the module. */
     private function itemPayload(string $module): array
     {
@@ -133,12 +197,33 @@ class AdminModulesTest extends TestCase
             ],
             'ai-image'       => ['image' => $img(), 'prompt' => 'A watercolor portrait'],
             'ai-video'       => ['video' => $this->video(), 'prompt' => 'Make it dance', 'thumbnail_data' => $this->pngDataUrl()],
+            'sticker'        => ['new_images' => [$img('s1'), $img('s2')]],
+            'filter'         => ['name' => 'Oil Canvas', 'is_paid' => 1, 'saturation' => 1.27, 'brightness' => -15, 'contrast' => 1.53, 'red' => 1.29, 'green' => 1.1, 'blue' => 1.3],
         };
     }
 
     public static function modules(): array
     {
-        return array_map(fn ($k) => [$k], array_combine(ModuleRegistry::keys(), ModuleRegistry::keys()));
+        // Modules with categories; flat ones (Font, Doodle) have their own end-to-end test.
+        $keys = ModuleRegistry::categoryKeys();
+
+        return array_map(fn ($k) => [$k], array_combine($keys, $keys));
+    }
+
+    public static function flatModules(): array
+    {
+        $keys = array_values(array_diff(ModuleRegistry::keys(), ModuleRegistry::categoryKeys()));
+
+        return array_map(fn ($k) => [$k], array_combine($keys, $keys));
+    }
+
+    /** Payload that creates one valid item of a flat module, and a field change for an update. */
+    private function flatPayload(string $module): array
+    {
+        return match ($module) {
+            'font'   => [['name' => 'Pacifico', 'is_paid' => 1, 'file' => $this->font(), 'preview' => $this->webp('pv')], ['name' => 'Pacifico Bold']],
+            'doodle' => [['name' => 'Heart', 'doodle_type' => 'line', 'is_paid' => 1, 'image' => $this->webp('heart')], ['name' => 'Big Heart', 'doodle_type' => 'image']],
+        };
     }
 
     private function bearer(): array
@@ -196,8 +281,8 @@ class AdminModulesTest extends TestCase
         $ios     = MobileApp::create(['app_name' => 'Dual iOS', 'package_name' => 'com.dual.app', 'platform' => 'ios', 'status' => true]);
 
         // One category per app (frame module).
-        $this->post('/frame/categories', ['app_ids' => [$android->id], 'name' => 'Android Cat', 'status' => 1, 'orientation' => 'portrait', 'image' => $this->webp()])->assertSessionDoesntHaveErrors();
-        $this->post('/frame/categories', ['app_ids' => [$ios->id], 'name' => 'iOS Cat', 'status' => 1, 'orientation' => 'portrait', 'image' => $this->webp()])->assertSessionDoesntHaveErrors();
+        $this->postCategory('/frame/categories', ['app_ids' => [$android->id], 'name' => 'Android Cat', 'status' => 1, 'orientation' => 'portrait', 'image' => $this->webp()])->assertSessionDoesntHaveErrors();
+        $this->postCategory('/frame/categories', ['app_ids' => [$ios->id], 'name' => 'iOS Cat', 'status' => 1, 'orientation' => 'portrait', 'image' => $this->webp()])->assertSessionDoesntHaveErrors();
 
         // platform=android → only the Android app's category.
         $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.dual.app', 'platform' => 'android'], $this->bearer())
@@ -207,11 +292,25 @@ class AdminModulesTest extends TestCase
         $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.dual.app', 'platform' => 'ios'], $this->bearer())
             ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'iOS Cat');
 
-        // No platform → still resolves by package (backward compatible), returns the first match.
-        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.dual.app'], $this->bearer())->assertOk();
+        // Platform is REQUIRED on every app lookup — getCategories, and the single call of
+        // flat modules (getFonts, getDoodles) — missing / empty / invalid → 422.
+        foreach (ModuleRegistry::all() as $module => $cfg) {
+            $endpoint = !empty($cfg['flat']) ? $cfg['api_items'] : 'getCategories';
+            $this->postJson("/api/v1/{$module}/{$endpoint}", ['package_name' => 'com.dual.app'], $this->bearer())
+                ->assertStatus(422)->assertJsonPath('status', false)
+                ->assertJsonPath('message', 'The platform field is required. Send "android" or "ios".');
+        }
+        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.dual.app', 'platform' => ''], $this->bearer())->assertStatus(422);
+        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.dual.app', 'platform' => 'windows'], $this->bearer())
+            ->assertStatus(422)->assertJsonPath('message', 'The platform must be "android" or "ios".');
 
-        // Invalid platform → 422.
-        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.dual.app', 'platform' => 'windows'], $this->bearer())->assertStatus(422);
+        // Any letter case works ("iOS", " IOS ").
+        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.dual.app', 'platform' => ' IOS '], $this->bearer())
+            ->assertOk()->assertJsonPath('data.0.name', 'iOS Cat');
+
+        // A package registered only for Android is not found when asked for iOS.
+        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'ios'], $this->bearer())
+            ->assertNotFound()->assertJsonPath('message', 'Invalid package name.');
     }
 
     public function test_deleting_app_cascades_only_its_exclusive_data(): void
@@ -219,8 +318,8 @@ class AdminModulesTest extends TestCase
         $this->actingAs($this->admin);
 
         // "Solo" belongs only to the demo app; "Shared" also belongs to the other app.
-        $this->post('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Solo', 'status' => 1, 'image' => $this->webp('c')]);
-        $this->post('/ai-image/categories', ['app_ids' => [$this->mobileApp->id, $this->otherApp->id], 'name' => 'Shared', 'status' => 1, 'image' => $this->webp('c')]);
+        $this->postCategory('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Solo', 'status' => 1, 'image' => $this->webp('c')]);
+        $this->postCategory('/ai-image/categories', ['app_ids' => [$this->mobileApp->id, $this->otherApp->id], 'name' => 'Shared', 'status' => 1, 'image' => $this->webp('c')]);
         $solo   = \App\Models\AiImageCategory::where('name', 'Solo')->firstOrFail();
         $shared = \App\Models\AiImageCategory::where('name', 'Shared')->firstOrFail();
 
@@ -244,7 +343,7 @@ class AdminModulesTest extends TestCase
     public function test_deleting_category_cascades_its_items(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Casc', 'status' => 1, 'image' => $this->webp('c')]);
+        $this->postCategory('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Casc', 'status' => 1, 'image' => $this->webp('c')]);
         $cat = \App\Models\AiImageCategory::firstOrFail();
         foreach (['a', 'b', 'c'] as $n) {
             $this->post('/ai-image/images', ['category_id' => $cat->id, 'status' => 1, 'prompt' => 'p', 'image' => $this->webp($n)]);
@@ -268,23 +367,33 @@ class AdminModulesTest extends TestCase
         $cfg  = ModuleRegistry::get($module);
         $slug = $cfg['item_slug'];
 
-        // Category: validation (app + image required), then create for MULTIPLE apps at once.
-        $this->post("/{$module}/categories", ['name' => 'Birthday'])->assertSessionHasErrors(['app_ids', 'image']);
-        $catData = ['app_ids' => [$this->mobileApp->id, $this->otherApp->id], 'name' => 'Birthday', 'status' => 1, 'image' => $this->webp()];
+        // Category: name + image only — the category form no longer picks apps.
+        $this->post("/{$module}/categories", ['name' => 'Birthday'])->assertSessionHasErrors('image')->assertSessionDoesntHaveErrors('app_ids');
+        $this->get("/{$module}/categories/create")->assertOk()->assertDontSee('name="app_ids[]"', false);
+        $catData = ['name' => 'Birthday', 'status' => 1, 'image' => $this->webp()];
         if (!empty($cfg['category_orientation'])) {
             $catData['orientation'] = 'landscape';
+        }
+        if (!empty($cfg['category_paid'])) {
+            $catData['is_paid'] = 1;
         }
         $this->post("/{$module}/categories", $catData)->assertRedirect("/{$module}/categories");
         $category = $cfg['category_model']::firstOrFail();
         $this->assertFileExists(public_path($category->imageRelPath()));
-        // It is linked to both apps.
-        $this->assertEqualsCanonicalizing([$this->mobileApp->id, $this->otherApp->id], $category->apps->pluck('id')->all());
+        $this->assertCount(0, $category->apps); // starts unassigned
 
-        // Same name is rejected while it shares an app; a third app (no overlap) may reuse it.
-        $this->post("/{$module}/categories", array_merge($catData, ['app_ids' => [$this->mobileApp->id], 'image' => $this->webp()]))->assertSessionHasErrors('name');
+        // Apps select it from the App form (module → categories popup); one category can serve many apps.
+        $this->assignCategories($this->mobileApp, $module, [$category->id])->assertSessionDoesntHaveErrors();
+        $this->assignCategories($this->otherApp, $module, [$category->id])->assertSessionDoesntHaveErrors();
+        $this->assertEqualsCanonicalizing([$this->mobileApp->id, $this->otherApp->id], $category->fresh()->apps->pluck('id')->all());
+
+        // A second "Birthday": one app can't hold both, but a third app (no overlap) may take it.
+        $this->post("/{$module}/categories", array_merge($catData, ['image' => $this->webp()]))->assertSessionDoesntHaveErrors();
+        $otherCategory = $cfg['category_model']::whereKeyNot($category->id)->firstOrFail();
+        $this->assignCategories($this->mobileApp, $module, [$category->id, $otherCategory->id])->assertSessionHasErrors("categories.{$module}");
+        $this->assertSame([$category->id], $this->mobileApp->categoriesOf($module)->get()->modelKeys()); // unchanged
         $third = MobileApp::create(['app_name' => 'Third', 'package_name' => 'com.test.third', 'status' => true]);
-        $this->post("/{$module}/categories", array_merge($catData, ['app_ids' => [$third->id], 'image' => $this->webp()]))->assertSessionDoesntHaveErrors();
-        $otherCategory = $cfg['category_model']::whereHas('apps', fn ($a) => $a->where('apps.id', $third->id))->firstOrFail();
+        $this->assignCategories($third, $module, [$otherCategory->id])->assertSessionDoesntHaveErrors();
 
         // Item: create.
         $this->post("/{$module}/{$slug}", ['category_id' => $category->id, 'status' => 1] + $this->itemPayload($module))
@@ -303,7 +412,7 @@ class AdminModulesTest extends TestCase
         $this->get("/{$module}/{$slug}?search=zzz-nothing")->assertOk()->assertDontSee('id-badge">' . $item->id . '<', false);
 
         // API: categories only for the package's app.
-        $res = $this->postJson("/api/v1/{$module}/getCategories", ['package_name' => 'com.test.demo'], $this->bearer())->assertOk();
+        $res = $this->postJson("/api/v1/{$module}/getCategories", ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->assertOk();
         $res->assertJsonPath('status', true)->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $category->id)->assertJsonPath('data.0.items_count', 1);
         $this->assertStringContainsString('/upload/', $res->json('data.0.image_url'));
         // getCategories also previews the category's items (≤ 5).
@@ -318,7 +427,7 @@ class AdminModulesTest extends TestCase
         // Unknown id → 404; missing id → 422; no token → 401.
         $this->postJson("/api/v1/{$module}/{$cfg['api_items']}", ['category_id' => 999999], $this->bearer())->assertNotFound();
         $this->postJson("/api/v1/{$module}/{$cfg['api_items']}", [], $this->bearer())->assertStatus(422);
-        $this->postJson("/api/v1/{$module}/getCategories", ['package_name' => 'com.test.demo'])->assertUnauthorized();
+        $this->postJson("/api/v1/{$module}/getCategories", ['package_name' => 'com.test.demo', 'platform' => 'android'])->assertUnauthorized();
 
         $this->assertModuleSpecifics($module, $item->fresh(), $items->json());
 
@@ -333,7 +442,8 @@ class AdminModulesTest extends TestCase
             'video-template' => ['title' => 'Renamed'],
             'ai-image', 'ai-video' => ['prompt' => 'Updated prompt'],
             'frame', 'template' => ['slots' => [0 => '1']],  // keep only the 2nd saved entry
-            'baby-backdrop'  => ['existing' => [1]],          // keep only the 2nd saved image
+            'baby-backdrop', 'sticker' => ['existing' => [1]], // keep only the 2nd saved image
+            'filter'         => ['name' => 'Oil Canvas 2', 'saturation' => 1, 'brightness' => 0, 'contrast' => 1, 'red' => 1, 'green' => 1, 'blue' => 1],
             default          => [],
         };
         $before          = $item->images ?? null;
@@ -409,6 +519,23 @@ class AdminModulesTest extends TestCase
             case 'ai-image':
                 $this->assertSame('A watercolor portrait', $api['data'][0]['prompt']);
                 break;
+            case 'sticker':
+                $this->assertCount(2, $item->images);                  // one pack, two stickers
+                $this->assertCount(2, $api['data']);                   // flat list of image URLs
+                $this->assertIsString($api['data'][0]);
+                $this->assertTrue($api['category']['is_paid']);        // pack-level Paid flag
+                break;
+            case 'filter':
+                $f = $api['data'][0];
+                $this->assertSame('Oil Canvas', $f['name']);
+                $this->assertTrue($f['is_paid']);
+                $this->assertEqualsWithDelta(1.27, $f['saturation'], 1e-9);
+                $this->assertEqualsWithDelta(-15.0, $f['brightness'], 1e-9);
+                $this->assertEqualsWithDelta(1.53, $f['contrast'], 1e-9);
+                $this->assertEqualsWithDelta(1.29, $f['red'], 1e-9);
+                $this->assertEqualsWithDelta(1.1, $f['green'], 1e-9);
+                $this->assertEqualsWithDelta(1.3, $f['blue'], 1e-9);
+                break;
         }
     }
 
@@ -428,31 +555,30 @@ class AdminModulesTest extends TestCase
     {
         $this->actingAs($this->admin);
 
-        // One category assigned to BOTH apps at once.
-        $this->post('/frame/categories', [
-            'app_ids' => [$this->mobileApp->id, $this->otherApp->id],
-            'name'    => 'Shared', 'status' => 1, 'image' => $this->webp(),
-        ])->assertSessionDoesntHaveErrors();
-
+        // A category is created without apps (it is "Unassigned" and hidden from every API)…
+        $this->postCategory('/frame/categories', ['name' => 'Shared', 'status' => 1, 'image' => $this->webp()])->assertSessionDoesntHaveErrors();
         $cat = \App\Models\FrameCategory::firstOrFail();
-        $this->assertEqualsCanonicalizing([$this->mobileApp->id, $this->otherApp->id], $cat->apps->pluck('id')->all());
+        $this->assertCount(0, $cat->apps);
+        $this->get('/frame/categories')->assertSee('Unassigned');
+        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->assertJsonCount(0, 'data');
+
+        // …then BOTH apps select it from their App form.
+        $this->assignCategories($this->mobileApp, 'frame', [$cat->id])->assertSessionDoesntHaveErrors();
+        $this->assignCategories($this->otherApp, 'frame', [$cat->id])->assertSessionDoesntHaveErrors();
+        $this->assertEqualsCanonicalizing([$this->mobileApp->id, $this->otherApp->id], $cat->fresh()->apps->pluck('id')->all());
+        $this->get("/frame/categories/{$cat->id}/edit")->assertSee('Served to 2 apps')->assertSee('Demo')->assertSee('Other');
 
         // Both apps see it through the API.
         foreach (['com.test.demo', 'com.test.other'] as $pkg) {
-            $this->postJson('/api/v1/frame/getCategories', ['package_name' => $pkg], $this->bearer())
+            $this->postJson('/api/v1/frame/getCategories', ['package_name' => $pkg, 'platform' => 'android'], $this->bearer())
                 ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'Shared');
         }
 
-        // Re-assign to only one app → the other app stops seeing it.
-        $this->put("/frame/categories/{$cat->id}", ['app_ids' => [$this->mobileApp->id], 'name' => 'Shared', 'status' => 1])
-            ->assertSessionDoesntHaveErrors();
+        // One app deselects it → only that app stops seeing it.
+        $this->assignCategories($this->otherApp, 'frame', [])->assertSessionDoesntHaveErrors();
         $this->assertEqualsCanonicalizing([$this->mobileApp->id], $cat->fresh()->apps->pluck('id')->all());
-        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.other'], $this->bearer())->assertJsonCount(0, 'data');
-        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.demo'], $this->bearer())->assertJsonCount(1, 'data');
-
-        // At least one app is required.
-        $this->post('/frame/categories', ['app_ids' => [], 'name' => 'NoApp', 'status' => 1, 'image' => $this->webp()])
-            ->assertSessionHasErrors('app_ids');
+        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.other', 'platform' => 'android'], $this->bearer())->assertJsonCount(0, 'data');
+        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->assertJsonCount(1, 'data');
     }
 
     public function test_db_stores_only_the_filename_path_is_rebuilt(): void
@@ -460,7 +586,7 @@ class AdminModulesTest extends TestCase
         $this->actingAs($this->admin);
 
         // Category: DB keeps only "logo.webp"; the rebuilt path points under the category folder.
-        $this->post('/dynamic-frame/categories', [
+        $this->postCategory('/dynamic-frame/categories', [
             'app_ids' => [$this->mobileApp->id], 'name' => 'My Frames', 'status' => 1, 'image' => $this->webp('logo'),
         ])->assertSessionDoesntHaveErrors();
         $cat = \App\Models\DynamicFrameCategory::firstOrFail();
@@ -491,7 +617,7 @@ class AdminModulesTest extends TestCase
         $this->assertFileExists(public_path($second->fileRelPath('zip')));
 
         // AI-image is stored directly in the category folder (no field sub-folder).
-        $this->post('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Portraits', 'status' => 1, 'image' => $this->webp('c')]);
+        $this->postCategory('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Portraits', 'status' => 1, 'image' => $this->webp('c')]);
         $aiCat = \App\Models\AiImageCategory::firstOrFail();
         $this->post('/ai-image/images', ['category_id' => $aiCat->id, 'status' => 1, 'prompt' => 'x', 'image' => $this->webp('sunset')]);
         $ai = \App\Models\AiImage::firstOrFail();
@@ -502,7 +628,7 @@ class AdminModulesTest extends TestCase
     public function test_edit_replaces_old_file_and_delete_removes_it(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/dynamic-frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Edit Cat', 'status' => 1, 'image' => $this->webp('cover')]);
+        $this->postCategory('/dynamic-frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Edit Cat', 'status' => 1, 'image' => $this->webp('cover')]);
         $cat = \App\Models\DynamicFrameCategory::firstOrFail();
 
         $this->post('/dynamic-frame/frames', ['category_id' => $cat->id, 'status' => 1, 'aspect_ratio' => '1:1', 'zip' => $this->dynZip('old.zip'), 'thumbnail' => $this->webp('oldthumb')]);
@@ -531,7 +657,7 @@ class AdminModulesTest extends TestCase
     {
         $this->actingAs($this->admin);
         foreach (['Cat A', 'Cat B'] as $name) {
-            $this->post('/dynamic-frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => $name, 'status' => 1, 'image' => $this->webp('c')]);
+            $this->postCategory('/dynamic-frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => $name, 'status' => 1, 'image' => $this->webp('c')]);
         }
         $a = \App\Models\DynamicFrameCategory::where('name', 'Cat A')->firstOrFail();
         $b = \App\Models\DynamicFrameCategory::where('name', 'Cat B')->firstOrFail();
@@ -553,14 +679,14 @@ class AdminModulesTest extends TestCase
     public function test_renaming_category_moves_its_folder(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/dynamic-frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Old Name', 'status' => 1, 'image' => $this->webp('cover')]);
+        $this->postCategory('/dynamic-frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Old Name', 'status' => 1, 'image' => $this->webp('cover')]);
         $cat = \App\Models\DynamicFrameCategory::firstOrFail();
         $this->post('/dynamic-frame/frames', ['category_id' => $cat->id, 'status' => 1, 'aspect_ratio' => '1:1', 'zip' => $this->dynZip('a.zip'), 'thumbnail' => $this->webp('b')]);
         $dyn = \App\Models\DynamicFrame::firstOrFail();
         $this->assertFileExists(public_path($dyn->fileRelPath('zip')));
 
         // Rename the category → the whole folder (cover + item files) follows.
-        $this->put("/dynamic-frame/categories/{$cat->id}", ['app_ids' => [$this->mobileApp->id], 'name' => 'New Name', 'status' => 1])
+        $this->put("/dynamic-frame/categories/{$cat->id}", ['name' => 'New Name', 'status' => 1])
             ->assertSessionDoesntHaveErrors();
         $cat->refresh();
         $dyn->refresh();
@@ -574,7 +700,7 @@ class AdminModulesTest extends TestCase
     public function test_get_categories_previews_latest_five_items(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/dynamic-frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Preview', 'status' => 1, 'image' => $this->webp('c')]);
+        $this->postCategory('/dynamic-frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Preview', 'status' => 1, 'image' => $this->webp('c')]);
         $cat = \App\Models\DynamicFrameCategory::firstOrFail();
 
         // 7 items (one inactive) → preview should return the 5 latest ACTIVE, newest first.
@@ -585,7 +711,7 @@ class AdminModulesTest extends TestCase
             ]);
         }
 
-        $res  = $this->postJson('/api/v1/dynamic-frame/getCategories', ['package_name' => 'com.test.demo'], $this->bearer())->assertOk();
+        $res  = $this->postJson('/api/v1/dynamic-frame/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->assertOk();
         $prev = $res->json('data.0.items');
         $this->assertCount(5, $prev);                                   // capped at 5
         $this->assertSame($res->json('data.0.items_count'), 6);         // 6 active in total
@@ -598,29 +724,29 @@ class AdminModulesTest extends TestCase
         $this->actingAs($this->admin);
 
         foreach (['Alpha', 'Beta', 'Gamma'] as $name) {
-            $this->post('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => $name, 'status' => 1, 'image' => $this->webp()]);
+            $this->postCategory('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => $name, 'status' => 1, 'image' => $this->webp()]);
         }
         $byName = fn ($n) => \App\Models\AiImageCategory::where('name', $n)->value('id');
 
         // A new category shows FIRST by default (newest on top).
-        $this->assertSame('Gamma', $this->postJson('/api/v1/ai-image/getCategories', ['package_name' => 'com.test.demo'], $this->bearer())->json('data.0.name'));
+        $this->assertSame('Gamma', $this->postJson('/api/v1/ai-image/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->json('data.0.name'));
 
         // Set a custom order via the Index popup: Beta, Gamma, Alpha.
         $this->postJson('/ai-image/categories/reorder', ['order' => [$byName('Beta'), $byName('Gamma'), $byName('Alpha')]])
             ->assertJson(['success' => true]);
 
-        $names = collect($this->postJson('/api/v1/ai-image/getCategories', ['package_name' => 'com.test.demo'], $this->bearer())->json('data'))->pluck('name')->all();
+        $names = collect($this->postJson('/api/v1/ai-image/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->json('data'))->pluck('name')->all();
         $this->assertSame(['Beta', 'Gamma', 'Alpha'], $names);
 
         // A brand-new category jumps to the front again (sort_order 0 < the ordered ones).
-        $this->post('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Fresh', 'status' => 1, 'image' => $this->webp()]);
-        $this->assertSame('Fresh', $this->postJson('/api/v1/ai-image/getCategories', ['package_name' => 'com.test.demo'], $this->bearer())->json('data.0.name'));
+        $this->postCategory('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Fresh', 'status' => 1, 'image' => $this->webp()]);
+        $this->assertSame('Fresh', $this->postJson('/api/v1/ai-image/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->json('data.0.name'));
     }
 
     public function test_items_list_shows_newest_add_or_edit_first(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'C', 'status' => 1, 'image' => $this->webp()]);
+        $this->postCategory('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'C', 'status' => 1, 'image' => $this->webp()]);
         $cat = \App\Models\AiImageCategory::firstOrFail();
 
         foreach (['one', 'two', 'three'] as $p) {
@@ -645,7 +771,7 @@ class AdminModulesTest extends TestCase
         $jpg = UploadedFile::fake()->image('x.jpg', 100, 100);
 
         // Category image must be webp.
-        $this->post('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Cat', 'status' => 1, 'image' => $png])
+        $this->postCategory('/ai-image/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Cat', 'status' => 1, 'image' => $png])
             ->assertSessionHasErrors('image');
 
         // AI image (single field) must be webp.
@@ -680,7 +806,7 @@ class AdminModulesTest extends TestCase
     public function test_same_asset_name_in_category_gets_timestamp(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Dup', 'status' => 1, 'image' => $this->webp('c')]);
+        $this->postCategory('/frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Dup', 'status' => 1, 'image' => $this->webp('c')]);
         $cat = \App\Models\FrameCategory::firstOrFail();
 
         // ADD: two frames with the SAME filename in one submit → 2nd gets a timestamp.
@@ -716,7 +842,7 @@ class AdminModulesTest extends TestCase
     public function test_frame_pairs_frame_with_thumbnail_and_api(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Pairs', 'status' => 1, 'image' => $this->webp('c')]);
+        $this->postCategory('/frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Pairs', 'status' => 1, 'image' => $this->webp('c')]);
         $cat = \App\Models\FrameCategory::firstOrFail();
 
         // Add two frames, each with its thumbnail, in one go.
@@ -759,7 +885,7 @@ class AdminModulesTest extends TestCase
     public function test_pair_edit_can_replace_and_reorder(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'RR', 'status' => 1, 'image' => $this->webp('c')]);
+        $this->postCategory('/frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'RR', 'status' => 1, 'image' => $this->webp('c')]);
         $cat = \App\Models\FrameCategory::firstOrFail();
         $this->post('/frame/frames', ['category_id' => $cat->id, 'status' => 1]
             + $this->pairNew([$this->webp('a'), $this->webp('b')], [$this->webp('at'), $this->webp('bt')]));
@@ -782,7 +908,7 @@ class AdminModulesTest extends TestCase
     public function test_gallery_display_order_matches_api_order(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Seq', 'status' => 1, 'image' => $this->webp('c')]);
+        $this->postCategory('/frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Seq', 'status' => 1, 'image' => $this->webp('c')]);
         $cat = \App\Models\FrameCategory::firstOrFail();
 
         // Add two frames in one go: rose, then tulip.
@@ -797,7 +923,7 @@ class AdminModulesTest extends TestCase
         $items    = $this->postJson('/api/v1/frame/getFramesByCategory', ['package_name' => 'com.test.demo', 'category_id' => $cat->id], $this->bearer())->assertOk();
         $itemSeq  = array_map(fn ($u) => basename(urldecode(parse_url($u, PHP_URL_PATH))), $items->json('data.*.frame_url'));
 
-        $cats     = $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.demo'], $this->bearer())->assertOk();
+        $cats     = $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->assertOk();
         $prevSeq  = array_map(fn ($u) => basename(urldecode(parse_url($u, PHP_URL_PATH))), $cats->json('data.0.items.*.frame_url'));
 
         // Admin display, items API and getCategories preview are all in the SAME order as the stored array.
@@ -823,7 +949,7 @@ class AdminModulesTest extends TestCase
     public function test_backdrop_order_controls_sequence_and_api(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/baby-backdrop/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Seq', 'status' => 1, 'orientation' => 'portrait', 'image' => $this->webp('cover')]);
+        $this->postCategory('/baby-backdrop/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Seq', 'status' => 1, 'orientation' => 'portrait', 'image' => $this->webp('cover')]);
         $cat = \App\Models\BabyBackdropCategory::firstOrFail();
 
         // Add two images: a, then b.
@@ -861,7 +987,7 @@ class AdminModulesTest extends TestCase
     public function test_secure_media_streams_by_token_only(): void
     {
         $this->actingAs($this->admin);
-        $this->post('/frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Cat', 'status' => 1, 'image' => $this->webp()]);
+        $this->postCategory('/frame/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Cat', 'status' => 1, 'image' => $this->webp()]);
 
         $html = $this->get('/frame/categories')->getContent();
         $this->assertMatchesRegularExpression('~/secure-media\?token=[\w-]+~', $html);
@@ -880,7 +1006,7 @@ class AdminModulesTest extends TestCase
 
         // Admin creates a backdrop set with one real image.
         $this->actingAs($this->admin);
-        $this->post('/baby-backdrop/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Gate', 'status' => 1, 'orientation' => 'portrait', 'image' => $this->webp('cover')]);
+        $this->postCategory('/baby-backdrop/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Gate', 'status' => 1, 'orientation' => 'portrait', 'image' => $this->webp('cover')]);
         $cat = \App\Models\BabyBackdropCategory::firstOrFail();
         $this->post('/baby-backdrop/backdrops', ['category_id' => $cat->id, 'status' => 1, 'new_images' => [$this->webp('secret')]])
             ->assertSessionDoesntHaveErrors();
@@ -914,8 +1040,8 @@ class AdminModulesTest extends TestCase
         $this->get('/api-list')->assertOk()->assertSee('getFramesByCategory');
         $this->post('/api-list/token')->assertSessionHas('success');
 
-        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.demo'], ['Authorization' => "Bearer {$old}"])->assertUnauthorized();
-        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.demo'], $this->bearer())->assertOk();
+        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], ['Authorization' => "Bearer {$old}"])->assertUnauthorized();
+        $this->postJson('/api/v1/frame/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->assertOk();
         $this->get('/api-list/postman')->assertOk()->assertJsonPath('item.0.name', 'Frame');
     }
 
@@ -931,5 +1057,398 @@ class AdminModulesTest extends TestCase
         $this->get('/ai-video/videos')->assertSee('data-missing-thumb', false);
         $this->post("/ai-video/videos/{$video->id}/thumbnail", ['thumbnail_data' => $this->pngDataUrl()])->assertJson(['success' => true]);
         $this->assertFileExists(public_path($video->fresh()->fileRelPath('thumbnail')));
+    }
+
+    // ── Sticker / Font / Doodle / Filter (ported from AI-collage-maker) ───────
+
+    public function test_filter_csv_import_creates_links_and_reimports_without_duplicates(): void
+    {
+        $this->actingAs($this->admin);
+        // An existing "Artistic" category in the demo app is reused, not duplicated.
+        $artistic = \App\Models\FilterCategory::create(['name' => 'Artistic', 'status' => true]);
+        $artistic->apps()->attach($this->mobileApp->id);
+
+        $rows = [
+            ['Category', 'Filter Name', 'Saturation', 'Brightness', 'Contrast', 'Red', 'Green', 'Blue', 'Type'],
+            ['Artistic', 'Oil Canvas', '1.27', '-15', '1.53', '1.29', '1.1', '1.3', 'Free'],
+            ['Artistic', 'Ink Sketch', '1.37', '-8', '1.19', '0.88', '1.11', '0.81', 'Pro'],
+            ['Vintage', 'Old Film', '0.85', '', '1.2', '1.1', '1', '0.9', 'pro'],   // blank brightness → 0
+            ['Vintage', '', '1', '0', '1', '1', '1', '1', 'Free'],                // no name → skipped
+            ['Vintage', 'Burnt', '9', '0', '1', '1', '1', '1', 'Free'],           // saturation out of range → skipped
+            ['', '', '', '', '', '', '', '', ''],                                  // blank line → ignored
+        ];
+
+        $this->get('/filter/filters/import')->assertOk()->assertSee('Import filters from CSV');
+        $this->post('/filter/filters/import', ['app_ids' => [$this->mobileApp->id, $this->otherApp->id], 'csv' => $this->csv($rows, bom: true)])
+            ->assertRedirect('/filter/filters')
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'Imported 3 filters (3 new, 0 updated) into 2 categories')
+                && str_contains($m, '2 rows skipped'));
+
+        $this->assertSame(2, \App\Models\FilterCategory::count());           // Artistic reused + Vintage created
+        $vintage = \App\Models\FilterCategory::where('name', 'Vintage')->firstOrFail();
+        $this->assertNull($vintage->image);                                   // image added later
+        $this->assertEqualsCanonicalizing([$this->mobileApp->id, $this->otherApp->id], $vintage->apps->pluck('id')->all());
+        $this->assertEqualsCanonicalizing([$this->mobileApp->id, $this->otherApp->id], $artistic->fresh()->apps->pluck('id')->all());
+
+        $ink = \App\Models\Filter::where('name', 'Ink Sketch')->firstOrFail();
+        $this->assertTrue($ink->is_paid);
+        $this->assertEqualsWithDelta(0.88, $ink->red, 1e-9);
+        $old = \App\Models\Filter::where('name', 'Old Film')->firstOrFail();
+        $this->assertTrue($old->is_paid);                                     // "pro" (any case) = paid
+        $this->assertEqualsWithDelta(0.0, $old->brightness, 1e-9);
+
+        // Re-import with a changed value: updates in place, no duplicates.
+        $rows[1][2] = '1.5';
+        $this->post('/filter/filters/import', ['app_ids' => [$this->mobileApp->id], 'csv' => $this->csv($rows)])
+            ->assertSessionHas('success', fn ($m) => str_contains($m, '(0 new, 3 updated)'));
+        $this->assertSame(3, \App\Models\Filter::count());
+        $this->assertEqualsWithDelta(1.5, \App\Models\Filter::where('name', 'Oil Canvas')->value('saturation'), 1e-9);
+
+        // Imported filters are served by the API like any other.
+        $res = $this->postJson('/api/v1/filter/getCategories', ['package_name' => 'com.test.other', 'platform' => 'android'], $this->bearer())->assertOk();
+        $this->assertEqualsCanonicalizing(['Artistic', 'Vintage'], array_column($res->json('data'), 'name'));
+        $this->postJson('/api/v1/filter/getFiltersByCategory', ['category_id' => $vintage->id], $this->bearer())
+            ->assertOk()->assertJsonPath('total', 1)->assertJsonPath('data.0.name', 'Old Film');
+    }
+
+    public function test_filter_csv_import_rejects_bad_input(): void
+    {
+        $this->actingAs($this->admin);
+        $good = [['Category', 'Filter Name', 'Saturation', 'Brightness', 'Contrast', 'Red', 'Green', 'Blue'], ['A', 'B', '1', '0', '1', '1', '1', '1']];
+
+        // No app chosen / no file / wrong extension.
+        $this->post('/filter/filters/import', ['csv' => $this->csv($good)])->assertSessionHasErrors('app_ids');
+        $this->post('/filter/filters/import', ['app_ids' => [$this->mobileApp->id]])->assertSessionHasErrors('csv');
+        $this->post('/filter/filters/import', ['app_ids' => [$this->mobileApp->id], 'csv' => $this->csv($good, 'filters.xlsx')])->assertSessionHasErrors('csv');
+        // Missing required columns → nothing imported.
+        $this->post('/filter/filters/import', ['app_ids' => [$this->mobileApp->id], 'csv' => $this->csv([['Category', 'Filter Name'], ['A', 'B']])])
+            ->assertSessionHasErrors(['csv' => 'Missing column(s): saturation, brightness, contrast, red, green, blue. Expected: Category, Filter Name, Saturation, Brightness, Contrast, Red, Green, Blue, Type.']);
+        $this->assertSame(0, \App\Models\Filter::count());
+        // A file with only the header.
+        $this->post('/filter/filters/import', ['app_ids' => [$this->mobileApp->id], 'csv' => $this->csv([$good[0]])])->assertSessionHasErrors('csv');
+        // Type column is optional → Free.
+        $this->post('/filter/filters/import', ['app_ids' => [$this->mobileApp->id], 'csv' => $this->csv($good)])->assertSessionHas('success');
+        $this->assertFalse(\App\Models\Filter::firstOrFail()->is_paid);
+    }
+
+    public function test_sticker_category_paid_flag_is_saved_toggled_and_returned(): void
+    {
+        $this->actingAs($this->admin);
+        $this->postCategory('/sticker/categories', ['app_ids' => [$this->mobileApp->id], 'name' => 'Emoji', 'status' => 1, 'is_paid' => 1, 'image' => $this->webp()])
+            ->assertRedirect('/sticker/categories');
+        $cat = \App\Models\StickerCategory::firstOrFail();
+        $this->assertTrue($cat->is_paid);
+        $this->get('/sticker/categories')->assertOk()->assertSee('data-field="is_paid"', false)->assertSee('Paid');
+        $this->get("/sticker/categories/{$cat->id}/edit")->assertOk()->assertSee('name="is_paid"', false);
+
+        // getCategories carries the pack's Free/Paid flag.
+        $this->post('/sticker/stickers', ['category_id' => $cat->id, 'status' => 1, 'new_images' => [$this->webp('a')]])->assertSessionDoesntHaveErrors();
+        $this->postJson('/api/v1/sticker/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())
+            ->assertJsonPath('data.0.is_paid', true);
+
+        // Toggle from the list flips it; status toggling still works.
+        $this->post("/sticker/categories/{$cat->id}/toggle", ['field' => 'is_paid'])->assertJson(['value' => false]);
+        $this->assertFalse($cat->fresh()->is_paid);
+        $this->post("/sticker/categories/{$cat->id}/toggle")->assertJson(['value' => false]);
+        $this->assertFalse($cat->fresh()->status);
+
+        // Modules without a category-level paid flag refuse it, and don't expose it in the API.
+        $frameCat = \App\Models\FrameCategory::create(['name' => 'F', 'status' => true]);
+        $this->post("/frame/categories/{$frameCat->id}/toggle", ['field' => 'is_paid'])->assertStatus(422);
+        $this->assertArrayNotHasKey('is_paid', $frameCat->fresh()->toApiArray());
+        $this->get('/frame/categories')->assertOk()->assertDontSee('data-field="is_paid"', false);
+    }
+
+    public function test_font_doodle_filter_validation(): void
+    {
+        $this->actingAs($this->admin);
+        $filter = \App\Models\FilterCategory::create(['name' => 'Warm', 'status' => true]);
+
+        // Font (flat — no category field): only .ttf / .otf; .otf works.
+        $this->post('/font/fonts', ['name' => 'X', 'file' => $this->font('evil.php')])
+            ->assertSessionHasErrors(['file' => 'Only .ttf or .otf font files are allowed.']);
+        $this->post('/font/fonts', ['name' => 'X'])->assertSessionHasErrors('file')->assertSessionDoesntHaveErrors('category_id');
+        $this->post('/font/fonts', ['name' => '', 'file' => $this->font()])->assertSessionHasErrors('name');
+        $this->post('/font/fonts', ['name' => 'Lobster', 'file' => $this->font('Lobster.otf'), 'status' => 1])
+            ->assertSessionDoesntHaveErrors();
+        $saved = \App\Models\Font::firstOrFail();
+        $this->assertSame('Lobster.otf', $saved->file);
+        $this->assertNull($saved->preview);                                   // preview is optional
+        $this->assertFalse($saved->is_paid);
+
+        // Doodle (flat): type must be line|image, image must be webp.
+        $this->post('/doodle/doodles', ['name' => 'S', 'doodle_type' => 'sticker', 'image' => $this->webp()])
+            ->assertSessionHasErrors('doodle_type');
+        $this->post('/doodle/doodles', ['name' => 'S', 'doodle_type' => 'image', 'image' => $this->font('a.png')])
+            ->assertSessionHasErrors('image');
+        $this->post('/doodle/doodles', ['name' => 'S', 'doodle_type' => 'image'])->assertSessionHasErrors('image');
+
+        // Filter: values must be numeric and in range.
+        $base = ['category_id' => $filter->id, 'name' => 'W', 'saturation' => 1, 'brightness' => 0, 'contrast' => 1, 'red' => 1, 'green' => 1, 'blue' => 1];
+        $this->post('/filter/filters', ['brightness' => 300] + $base)->assertSessionHasErrors('brightness');
+        $this->post('/filter/filters', ['saturation' => 'abc'] + $base)->assertSessionHasErrors('saturation');
+        $this->post('/filter/filters', ['contrast' => -1] + $base)->assertSessionHasErrors('contrast');
+        $this->post('/filter/filters', ['brightness' => -25, 'status' => 1] + $base)->assertSessionDoesntHaveErrors();
+
+        // Paid/Free toggles from the item lists.
+        $f = \App\Models\Filter::firstOrFail();
+        $this->post("/filter/filters/{$f->id}/toggle", ['field' => 'is_paid'])->assertJson(['value' => true]);
+        $this->post("/font/fonts/{$saved->id}/toggle", ['field' => 'is_paid'])->assertJson(['value' => true]);
+        $this->post("/filter/filters/{$f->id}/toggle", ['field' => 'name'])->assertStatus(422);
+
+        // Filter form + list render the live preview / swatch.
+        $this->get("/filter/filters/{$f->id}/edit")->assertOk()->assertSee('feColorMatrix', false)->assertSee('Try on your own photo');
+        $this->get('/filter/filters')->assertOk()->assertSee('class="flt-swatch"', false)->assertSee('Import CSV');
+    }
+
+    public function test_font_file_is_served_to_the_app_through_the_media_gate(): void
+    {
+        config(['admin.api_media_security' => true]);
+        $this->actingAs($this->admin);
+        $this->post('/font/fonts', ['name' => 'Pacifico', 'file' => $this->font(), 'status' => 1])->assertSessionDoesntHaveErrors();
+        $font = \App\Models\Font::firstOrFail();
+        $this->assignCategories($this->mobileApp, 'font', [$font->id])->assertSessionDoesntHaveErrors();
+
+        // Admin list: the font is loaded through the session-protected admin route, never /upload.
+        $list = $this->get('/font/fonts')->assertOk();
+        $this->assertStringContainsString('/secure-media?token=', $list->getContent());
+        $this->assertStringNotContainsString('upload/', $list->getContent());
+
+        // App: the API hands out an opaque /media URL that streams the font without a session.
+        auth()->logout();
+        $url = $this->postJson('/api/v1/font/getFonts', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->json('data.0.font_url');
+        $this->assertStringContainsString('/media?token=', $url);
+        $this->assertStringNotContainsString('Pacifico', $url);
+        $this->get(substr($url, strpos($url, '/media')))->assertOk()->assertHeader('Content-Type', 'font/ttf');
+    }
+
+    // ── Flat modules: Font & Doodle have NO categories (as in AI-collage-maker) ──
+
+    #[DataProvider('flatModules')]
+    public function test_flat_module_end_to_end(string $module): void
+    {
+        $this->actingAs($this->admin);
+        $cfg   = ModuleRegistry::get($module);
+        $slug  = $cfg['item_slug'];
+        $model = $cfg['item_model'];
+        [$create, $change] = $this->flatPayload($module);
+
+        // No categories anywhere: no Category screen, no getCategories, no category field, no sidebar sub-menu.
+        $this->get("/{$module}/categories")->assertNotFound();
+        $this->postJson("/api/v1/{$module}/getCategories", ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->assertNotFound();
+        $this->get("/{$module}/{$slug}/create")->assertOk()
+            ->assertDontSee('name="category_id"', false)->assertSee('Apps are chosen from the App screen');
+        $this->get('/dashboard')->assertOk()->assertDontSee("/{$module}/categories", false);
+
+        // Create — files go to upload/{module}/… (no category folder).
+        $this->post("/{$module}/{$slug}", ['status' => 1] + $create)->assertSessionDoesntHaveErrors()->assertRedirect("/{$module}/{$slug}");
+        $item = $model::firstOrFail();
+        foreach ($item->allFileRelPaths() as $rel) {
+            $this->assertStringStartsWith("upload/{$module}/", $rel);
+            $this->assertFileExists(public_path($rel));
+        }
+
+        // List: "Unassigned" until an app picks it; search works; no raw upload paths leak.
+        $page = $this->get("/{$module}/{$slug}?search=" . urlencode($item->name))->assertOk()->assertSee($item->name)->assertSee('Unassigned');
+        $this->assertStringNotContainsString('upload/', $page->getContent());
+        $this->assertStringNotContainsString('upload/', $this->get("/{$module}/{$slug}/{$item->id}/edit")->assertOk()->getContent());
+        $this->get("/{$module}/{$slug}?app_id={$this->mobileApp->id}")->assertOk()->assertDontSee('id-badge">' . $item->id . '<', false);
+
+        // API before any app selects it → nothing.
+        $endpoint = "/api/v1/{$module}/{$cfg['api_items']}";
+        $api = fn (string $pkg = 'com.test.demo') => $this->postJson($endpoint, ['package_name' => $pkg, 'platform' => 'android'], $this->bearer());
+        $api()->assertOk()->assertJsonPath('total', 0);
+
+        // The app selects it in the App form popup (Font/Doodle card → list of items).
+        $this->get("/apps/{$this->mobileApp->id}/edit")->assertOk()
+            ->assertSee('"heading":"' . $cfg['item_title'] . '"', false)->assertSee('"name":"' . $item->name . '"', false);
+        $this->assignCategories($this->mobileApp, $module, [$item->id])->assertSessionDoesntHaveErrors();
+        $this->get("/{$module}/{$slug}?app_id={$this->mobileApp->id}")->assertSee('id-badge">' . $item->id . '<', false);
+        $this->get("/{$module}/{$slug}/{$item->id}/edit")->assertSee('Served to 1 app');
+        $this->get('/apps')->assertSee($cfg['title'] . ' · 1');
+
+        // API: package_name + platform → that app's items with every field; other apps get none.
+        $row = $api()->assertOk()->assertJsonPath('status', true)->assertJsonPath('total', 1)
+            ->assertJsonPath('app.package_name', 'com.test.demo')->json('data.0');
+        $this->assertSame($item->id, $row['id']);
+        $this->assertTrue($row['is_paid']);
+        $this->assertArrayNotHasKey('category_id', $row);
+        if ($module === 'font') {
+            $this->assertSame('Pacifico', $row['name']);
+            $this->assertStringEndsWith('/upload/font/files/Pacifico.ttf', $row['font_url']);
+            $this->assertStringContainsString('/upload/font/previews/', $row['preview_url']);
+        } else {
+            $this->assertSame('line', $row['doodle_type']);
+            $this->assertStringContainsString('/upload/doodle/images/', $row['image_url']);
+        }
+        $api('com.test.other')->assertOk()->assertJsonPath('total', 0);
+        $this->postJson($endpoint, ['package_name' => 'com.test.demo'], $this->bearer())->assertStatus(422);
+        $this->postJson($endpoint, ['package_name' => 'com.nope', 'platform' => 'android'], $this->bearer())->assertNotFound();
+        $this->postJson($endpoint, ['package_name' => 'com.test.demo', 'platform' => 'android'])->assertUnauthorized();
+
+        // Toggles: inactive → hidden from the API; Free/Paid flips.
+        $this->post("/{$module}/{$slug}/{$item->id}/toggle")->assertJson(['value' => false]);
+        $api()->assertJsonPath('total', 0);
+        $this->post("/{$module}/{$slug}/{$item->id}/toggle")->assertJson(['value' => true]);
+        $this->post("/{$module}/{$slug}/{$item->id}/toggle", ['field' => 'is_paid'])->assertJson(['value' => false]);
+        $this->post("/{$module}/{$slug}/{$item->id}/toggle", ['field' => 'name'])->assertStatus(422);
+
+        // Update without new files keeps the files and the app link.
+        $files = $item->allFileRelPaths();
+        $this->post("/{$module}/{$slug}/{$item->id}", ['_method' => 'PUT', 'status' => 1] + $change)->assertSessionDoesntHaveErrors();
+        $this->assertSame($change['name'], $item->fresh()->name);
+        foreach ($files as $rel) {
+            $this->assertFileExists(public_path($rel));
+        }
+        $api()->assertJsonPath('data.0.name', $change['name']);
+
+        // Replacing the main file stores the new one and deletes the old one.
+        $column = $module === 'font' ? 'file' : 'image';
+        $oldRel = $item->fresh()->fileRelPath($column);
+        $this->post("/{$module}/{$slug}/{$item->id}", ['_method' => 'PUT', 'status' => 1,
+            $column => $module === 'font' ? $this->font('Lobster.ttf') : $this->webp('star')] + $change)->assertSessionDoesntHaveErrors();
+        $this->assertFileDoesNotExist(public_path($oldRel));
+        $this->assertFileExists(public_path($item->fresh()->fileRelPath($column)));
+
+        // Delete: the files and the app link go too.
+        $files = $item->fresh()->allFileRelPaths();
+        $this->delete("/{$module}/{$slug}/{$item->id}")->assertSessionHas('success');
+        $this->assertNull($item->fresh());
+        foreach ($files as $rel) {
+            $this->assertFileDoesNotExist(public_path($rel));
+        }
+        $this->assertSame(0, \Illuminate\Support\Facades\DB::table('app_category')->where('category_type', (new $model)->getMorphClass())->count());
+        $api()->assertJsonPath('total', 0);
+    }
+
+    public function test_deleting_an_app_unlinks_its_fonts_but_keeps_them(): void
+    {
+        $this->actingAs($this->admin);
+        $this->post('/font/fonts', ['name' => 'Shared Font', 'file' => $this->font(), 'status' => 1])->assertSessionDoesntHaveErrors();
+        $font = \App\Models\Font::firstOrFail();
+        $this->assignCategories($this->mobileApp, 'font', [$font->id])->assertSessionDoesntHaveErrors();
+        $this->assignCategories($this->otherApp, 'font', [$font->id])->assertSessionDoesntHaveErrors();
+
+        $this->delete("/apps/{$this->mobileApp->id}")->assertSessionHas('success');
+        $this->assertNotNull($font->fresh());                                        // the font stays
+        $this->assertFileExists(public_path($font->fileRelPath('file')));
+        $this->assertSame([$this->otherApp->id], $font->fresh()->apps->pluck('id')->all()); // other app keeps it
+        $this->postJson('/api/v1/font/getFonts', ['package_name' => 'com.test.other', 'platform' => 'android'], $this->bearer())
+            ->assertJsonPath('total', 1);
+    }
+
+    // ── Categories are assigned from the App form (module → categories popup) ──
+
+    public function test_app_form_picks_categories_per_module_and_the_api_follows(): void
+    {
+        $this->actingAs($this->admin);
+        foreach (['frame' => 'Birthday', 'sticker' => 'Emoji', 'filter' => 'Warm'] as $module => $name) {
+            $this->post("/{$module}/categories", ['name' => $name, 'status' => 1, 'image' => $this->webp()])->assertSessionDoesntHaveErrors();
+        }
+        $frame   = \App\Models\FrameCategory::firstOrFail();
+        $sticker = \App\Models\StickerCategory::firstOrFail();
+        $filter  = \App\Models\FilterCategory::firstOrFail();
+
+        // The App form carries every module and its categories for the popup.
+        $this->get('/apps/create')->assertOk()
+            ->assertSee('Select categories')->assertSee('id="catModal"', false)->assertSee('name="categories_submitted"', false)
+            ->assertSee('"title":"Sticker"', false)->assertSee('"name":"Emoji"', false);
+
+        // Add an app with categories from two modules.
+        $this->post('/apps', [
+            'app_name' => 'Collage', 'package_name' => 'com.test.collage', 'platform' => 'ios', 'status' => 1,
+            'categories_submitted' => 1, 'categories' => ['frame' => [$frame->id], 'sticker' => [$sticker->id]],
+        ])->assertRedirect('/apps')->assertSessionHas('success');
+        $app = MobileApp::where('package_name', 'com.test.collage')->firstOrFail();
+        $this->assertSame([$frame->id], $app->categoriesOf('frame')->get()->modelKeys());
+        $this->assertSame([$sticker->id], $app->categoriesOf('sticker')->get()->modelKeys());
+        $this->assertSame([], $app->categoriesOf('filter')->get()->modelKeys());
+
+        // The API (unchanged) serves exactly those, per module.
+        $api = fn ($module) => $this->postJson("/api/v1/{$module}/getCategories", ['package_name' => 'com.test.collage', 'platform' => 'ios'], $this->bearer())->assertOk();
+        $api('frame')->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'Birthday');
+        $api('sticker')->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'Emoji');
+        $api('filter')->assertJsonCount(0, 'data');
+
+        // Edit shows them pre-selected; the apps list shows them too.
+        $this->get("/apps/{$app->id}/edit")->assertOk()
+            ->assertSee('"frame":[' . $frame->id . ']', false)->assertSee('"sticker":[' . $sticker->id . ']', false);
+        $this->get('/apps')->assertSee('Frame · 1')->assertSee('Sticker · 1');
+
+        // Re-save with only a filter → frame and sticker are deselected, filter selected.
+        $base = ['app_name' => 'Collage', 'package_name' => 'com.test.collage', 'platform' => 'ios', 'status' => 1];
+        $this->put("/apps/{$app->id}", $base + ['categories_submitted' => 1, 'categories' => ['filter' => [$filter->id]]])->assertSessionDoesntHaveErrors();
+        $this->assertSame([], $app->categoriesOf('frame')->get()->modelKeys());
+        $this->assertSame([], $app->categoriesOf('sticker')->get()->modelKeys());
+        $this->assertSame([$filter->id], $app->categoriesOf('filter')->get()->modelKeys());
+        $api('frame')->assertJsonCount(0, 'data');
+        $api('filter')->assertJsonCount(1, 'data');
+
+        // A save that doesn't include the picker leaves the links alone.
+        $this->put("/apps/{$app->id}", ['app_name' => 'Collage 2'] + $base)->assertSessionDoesntHaveErrors();
+        $this->assertSame([$filter->id], $app->categoriesOf('filter')->get()->modelKeys());
+        $this->post("/apps/{$app->id}/toggle")->assertJson(['value' => false]);
+        $this->assertSame([$filter->id], $app->categoriesOf('filter')->get()->modelKeys());
+
+        // Linking from the app side doesn't disturb other apps' links.
+        $this->assignCategories($this->mobileApp, 'frame', [$frame->id])->assertSessionDoesntHaveErrors();
+        $this->assertSame([$filter->id], $app->categoriesOf('filter')->get()->modelKeys());
+        $this->assertSame([$this->mobileApp->id], $frame->fresh()->apps->pluck('id')->all());
+    }
+
+    public function test_app_form_rejects_bad_category_picks_without_saving(): void
+    {
+        $this->actingAs($this->admin);
+        foreach (['Birthday', 'birthday'] as $name) {   // same name, different case
+            $this->post('/frame/categories', ['name' => $name, 'status' => 1, 'image' => $this->webp()])->assertSessionDoesntHaveErrors();
+        }
+        [$a, $b] = \App\Models\FrameCategory::orderBy('id')->get()->all();
+        $new = ['app_name' => 'New', 'package_name' => 'com.test.new', 'platform' => 'android', 'status' => 1, 'categories_submitted' => 1];
+
+        // Two categories with the same name in one module → error, and the app is NOT created.
+        $this->from('/apps/create')->post('/apps', $new + ['categories' => ['frame' => [$a->id, $b->id]]])
+            ->assertRedirect('/apps/create')
+            ->assertSessionHasErrors(['categories.frame' => 'Frame: you picked more than one category named "Birthday". An app can have only one category with the same name — keep just one.']);
+        $this->assertNull(MobileApp::where('package_name', 'com.test.new')->first());
+        // The form comes back with the admin's picks still ticked.
+        $this->get('/apps/create')->assertSee('"frame":[' . $a->id . ',' . $b->id . ']', false);
+
+        // A category id that doesn't exist → error.
+        $this->post('/apps', $new + ['categories' => ['frame' => [999999]]])->assertSessionHasErrors('categories.frame');
+        $this->assertNull(MobileApp::where('package_name', 'com.test.new')->first());
+
+        // Editing an existing app with a bad pick keeps its current links.
+        $this->assignCategories($this->mobileApp, 'frame', [$a->id])->assertSessionDoesntHaveErrors();
+        $this->assignCategories($this->mobileApp, 'frame', [$a->id, $b->id])->assertSessionHasErrors('categories.frame');
+        $this->assertSame([$a->id], $this->mobileApp->categoriesOf('frame')->get()->modelKeys());
+
+        // One valid pick works; unknown module keys are ignored.
+        $this->post('/apps', $new + ['categories' => ['frame' => [$b->id], 'nope' => [1]]])->assertSessionDoesntHaveErrors();
+        $this->assertSame([$b->id], MobileApp::where('package_name', 'com.test.new')->firstOrFail()->categoriesOf('frame')->get()->modelKeys());
+    }
+
+    public function test_category_form_no_longer_changes_app_links(): void
+    {
+        $this->actingAs($this->admin);
+        $this->post('/frame/categories', ['name' => 'Linked', 'status' => 1, 'image' => $this->webp()]);
+        $this->post('/frame/categories', ['name' => 'Second', 'status' => 1, 'image' => $this->webp()]);
+        $this->post('/frame/categories', ['name' => 'Loose', 'status' => 1, 'image' => $this->webp()]);
+        [$linked, $second, $loose] = \App\Models\FrameCategory::orderBy('id')->get()->all();
+        $this->assignCategories($this->mobileApp, 'frame', [$linked->id, $second->id])->assertSessionDoesntHaveErrors();
+
+        // Editing a category keeps its apps — even if an old client still sends app_ids.
+        $this->put("/frame/categories/{$linked->id}", ['name' => 'Linked 2', 'status' => 1])->assertSessionDoesntHaveErrors();
+        $this->put("/frame/categories/{$linked->id}", ['name' => 'Linked 2', 'status' => 1, 'app_ids' => []])->assertSessionDoesntHaveErrors();
+        $this->assertSame([$this->mobileApp->id], $linked->fresh()->apps->pluck('id')->all());
+        $this->get("/frame/categories/{$linked->id}/edit")->assertOk()
+            ->assertDontSee('name="app_ids[]"', false)->assertSee('Served to 1 app')->assertSee('Apps → Edit app → Categories');
+
+        // Renaming into a name another category already has in the same app is refused…
+        $this->put("/frame/categories/{$second->id}", ['name' => 'Linked 2', 'status' => 1])
+            ->assertSessionHasErrors(['name' => '"Linked 2" already exists for: Demo. Use a different name or app.']);
+        // …but an unassigned category may take it (it isn't in any app yet).
+        $this->put("/frame/categories/{$loose->id}", ['name' => 'Linked 2', 'status' => 1])->assertSessionDoesntHaveErrors();
+        $this->get("/frame/categories/{$loose->id}/edit")->assertSee('Not assigned to any app yet');
+        $this->get('/frame/categories/create')->assertSee('Apps are chosen from the App screen');
     }
 }

@@ -29,6 +29,7 @@
                     <tr>
                         <th>#</th><th>Image</th><th>Category</th><th>Apps</th>
                         @if (!empty($cfg['category_orientation']))<th>Orientation</th>@endif
+                        @if (!empty($cfg['category_paid']))<th>Type</th>@endif
                         <th>{{ $cfg['item_title'] }}</th><th>Status</th><th class="text-end">Actions</th>
                     </tr>
                     </thead>
@@ -40,7 +41,7 @@
                             <td class="fw-semibold">{{ $c->name }}</td>
                             <td>
                                 @if ($c->apps->isEmpty())
-                                    <span class="chip chip-warn" title="No app assigned — hidden from every API">Unassigned</span>
+                                    <span class="chip chip-warn" title="Not selected by any app yet — hidden from every API. Assign it from Apps → Edit app → Categories.">Unassigned</span>
                                 @else
                                     @php $catApps = $c->apps; $shownApps = $catApps->take(3); $moreApps = $catApps->count() - $shownApps->count(); @endphp
                                     <div class="app-chips">
@@ -58,6 +59,9 @@
                             @if (!empty($cfg['category_orientation']))
                                 <td><span class="chip"><i class="bi bi-{{ $c->orientation === 'landscape' ? 'aspect-ratio' : 'phone' }}"></i>{{ ucfirst($c->orientation) }}</span></td>
                             @endif
+                            @if (!empty($cfg['category_paid']))
+                                <td>@include('partials.switch', ['url' => route('categories.toggle', [$module, $c->id]), 'value' => $c->is_paid, 'field' => 'is_paid', 'on' => 'Paid', 'off' => 'Free'])</td>
+                            @endif
                             <td>
                                 <a href="{{ route($module . '.items.index', ['category_id' => $c->id]) }}" class="chip chip-brand text-decoration-none">{{ $c->items_count }} {{ !empty($cfg['gallery']) ? 'set' : 'items' }}</a>
                             </td>
@@ -70,7 +74,7 @@
                             ])</td>
                         </tr>
                     @empty
-                        <tr><td colspan="8"><div class="empty-state"><i class="bi bi-folder2-open"></i>No categories found.</div></td></tr>
+                        <tr><td colspan="9"><div class="empty-state"><i class="bi bi-folder2-open"></i>No categories found.</div></td></tr>
                     @endforelse
                     </tbody>
                 </table>

@@ -13,7 +13,11 @@ use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
-/** One controller serves the Category screen of every module (name + image + app). */
+/**
+ * One controller serves the Category screen of every module (name + image + status).
+ * Which apps get a category is chosen from the App form (Apps → Add/Edit → Categories),
+ * so this controller never reads or writes the app links.
+ */
 class CategoryController extends Controller
 {
     use ListsRecords;
@@ -71,7 +75,6 @@ class CategoryController extends Controller
             'cfg'      => $cfg,
             'module'   => $module,
             'category' => new $cfg['category_model'](['status' => true, 'orientation' => 'portrait']),
-            'apps'     => MobileApp::orderBy('app_name')->get(),
         ]);
     }
 
@@ -83,9 +86,9 @@ class CategoryController extends Controller
         $category = new $cfg['category_model']($data);
         $category->image = Media::store($request->file('image'), "{$module}/" . Media::folder($category->name));
         $category->save();
-        $category->apps()->sync($request->input('app_ids', []));
 
-        return redirect()->route('categories.index', $module)->with('success', 'Category added successfully.');
+        return redirect()->route('categories.index', $module)
+            ->with('success', 'Category added. Assign it to apps from Apps → Edit app → Categories.');
     }
 
     public function edit(string $module, int $id): View
@@ -95,8 +98,7 @@ class CategoryController extends Controller
         return view('categories.form', [
             'cfg'      => $cfg,
             'module'   => $module,
-            'category' => $cfg['category_model']::with('apps')->findOrFail($id),
-            'apps'     => MobileApp::orderBy('app_name')->get(),
+            'category' => $cfg['category_model']::with('apps')->findOrFail($id), // apps shown read-only
         ]);
     }
 
@@ -129,7 +131,7 @@ class CategoryController extends Controller
             $category->image = Media::store($request->file('image'), "{$module}/{$newFolder}");
         }
         $category->save();
-        $category->apps()->sync($request->input('app_ids', []));
+        // App links are NOT touched here — they are managed from the App form.
 
         return redirect()->route('categories.index', $module)->with('success', 'Category updated successfully.');
     }
@@ -151,21 +153,24 @@ class CategoryController extends Controller
         return back()->with('success', "Category{$suffix} deleted successfully.");
     }
 
-    public function toggle(string $module, int $id): JsonResponse
+    public function toggle(Request $request, string $module, int $id): JsonResponse
     {
-        $cfg      = ModuleRegistry::get($module);
+        $cfg   = ModuleRegistry::get($module);
+        $field = $request->input('field', 'status');
+        // Status always; is_paid only where the category carries a Free/Paid flag.
+        $allowed = !empty($cfg['category_paid']) ? ['status', 'is_paid'] : ['status'];
+        abort_unless(in_array($field, $allowed, true), 422);
+
         $category = $cfg['category_model']::findOrFail($id);
-        $category->status = !$category->status;
+        $category->{$field} = !$category->{$field};
         $category->save();
 
-        return response()->json(['success' => true, 'value' => $category->status]);
+        return response()->json(['success' => true, 'value' => (bool) $category->{$field}]);
     }
 
     private function validated(Request $request, array $cfg, ?int $ignoreId): array
     {
         $rules = [
-            'app_ids'   => 'required|array|min:1',
-            'app_ids.*' => 'integer|exists:apps,id',
             'name'      => 'required|string|max:150',
             'image'     => ($ignoreId ? 'nullable' : 'required') . '|image|mimes:webp|max:5120',
             'status'    => 'nullable|boolean',
@@ -173,29 +178,41 @@ class CategoryController extends Controller
         if (!empty($cfg['category_orientation'])) {
             $rules['orientation'] = 'required|in:portrait,landscape';
         }
+        if (!empty($cfg['category_paid'])) {
+            $rules['is_paid'] = 'nullable|boolean';
+        }
 
         $data = $request->validate($rules, [
-            'app_ids.required' => 'Please select at least one app.',
-            'app_ids.min'      => 'Please select at least one app.',
             'image.mimes'      => 'Only .webp images are allowed.',
             'image.image'      => 'Only .webp images are allowed.',
         ]);
 
-        // Within any single selected app, category names stay unique.
+        // Within any single app, category names stay unique (checked against the apps this
+        // category is already linked to; new categories have none until assigned to an app).
         $this->ensureNameFreeForApps($request, $cfg, $ignoreId);
 
         $clean = ['name' => $data['name'], 'status' => $request->boolean('status')];
         if (!empty($cfg['category_orientation'])) {
             $clean['orientation'] = $data['orientation'];
         }
+        if (!empty($cfg['category_paid'])) {
+            $clean['is_paid'] = $request->boolean('is_paid');
+        }
 
         return $clean;
     }
 
-    /** Reject a name already used by another category that shares one of the chosen apps. */
+    /** On rename: reject a name already used by another category in one of this category's apps. */
     private function ensureNameFreeForApps(Request $request, array $cfg, ?int $ignoreId): void
     {
-        $appIds = $request->input('app_ids', []);
+        $appIds = $ignoreId
+            ? \Illuminate\Support\Facades\DB::table('app_category')
+                ->where('category_type', (new $cfg['category_model'])->getMorphClass())
+                ->where('category_id', $ignoreId)->pluck('app_id')->all()
+            : [];
+        if (!$appIds) {
+            return;
+        }
 
         $clash = $cfg['category_model']::query()
             ->where('name', $request->input('name'))

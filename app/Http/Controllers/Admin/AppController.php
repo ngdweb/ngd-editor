@@ -37,7 +37,9 @@ class AppController extends Controller
 
     public function create(): View
     {
-        return view('apps.form', ['app' => new MobileApp(['status' => true])]);
+        $app = new MobileApp(['status' => true]);
+
+        return view('apps.form', ['app' => $app] + $this->categoryPicker($app));
     }
 
     public function store(Request $request): RedirectResponse
@@ -47,15 +49,19 @@ class AppController extends Controller
         if ($warning = $this->duplicateWarning($request, null)) {
             return back()->withInput()->with('app_exists', $warning);
         }
+        $links = $this->categoryLinks($request); // validated BEFORE anything is saved
 
-        MobileApp::create($data);
+        $app = MobileApp::create($data);
+        $this->saveCategoryLinks($app, $links);
 
         return redirect()->route('apps.index')->with('success', 'App added successfully.');
     }
 
     public function edit(int $id): View
     {
-        return view('apps.form', ['app' => MobileApp::findOrFail($id)]);
+        $app = MobileApp::findOrFail($id);
+
+        return view('apps.form', ['app' => $app] + $this->categoryPicker($app));
     }
 
     public function update(Request $request, int $id): RedirectResponse
@@ -66,10 +72,114 @@ class AppController extends Controller
         if ($warning = $this->duplicateWarning($request, $app->id)) {
             return back()->withInput()->with('app_exists', $warning);
         }
+        $links = $this->categoryLinks($request);
 
         $app->update($data);
+        $this->saveCategoryLinks($app, $links);
 
         return redirect()->route('apps.index')->with('success', 'App updated successfully.');
+    }
+
+    // ── Categories of an app (chosen in the App form's module → category popup) ──
+
+    /**
+     * Data for the picker: every module with ALL its categories, plus which ones this app
+     * already has (or what was ticked before a failed submit).
+     *
+     * @return array{pickerModules: array, pickerSelected: array<string, int[]>}
+     */
+    private function categoryPicker(MobileApp $app): array
+    {
+        $modules  = [];
+        $selected = [];
+        foreach (ModuleRegistry::all() as $key => $cfg) {
+            // Category modules list their categories; flat modules (Font, Doodle) list the items.
+            $flat = !empty($cfg['flat']);
+            $cats = ModuleRegistry::linkModel($key)::with('apps:id,app_name')->orderBy('name')->get();
+
+            $modules[] = [
+                'key'        => $key,
+                'title'      => $cfg['title'],
+                'icon'       => $cfg['icon'],
+                'noun'       => $flat ? strtolower($cfg['item_singular']) : 'category',
+                'nouns'      => $flat ? strtolower($cfg['item_title']) : 'categories',
+                'heading'    => $flat ? $cfg['item_title'] : $cfg['title'] . ' categories',
+                'create_url' => $flat ? route("{$key}.items.create") : route('categories.create', $key),
+                'categories' => $cats->map(fn ($c) => [
+                    'id'     => $c->id,
+                    'name'   => $c->name,
+                    'image'  => $flat ? $c->thumbUrl() : $c->imageUrl(),
+                    'active' => (bool) $c->status,
+                    // Other apps that already get this category (it can be shared).
+                    'others' => $c->apps->reject(fn ($a) => $app->exists && $a->id === $app->id)->pluck('app_name')->values()->all(),
+                ])->values()->all(),
+            ];
+            $selected[$key] = $app->exists
+                ? $cats->filter(fn ($c) => $c->apps->contains('id', $app->id))->pluck('id')->values()->all()
+                : [];
+        }
+
+        // After a validation error, show what the admin had ticked.
+        if (old('categories_submitted')) {
+            $old = old('categories', []);
+            foreach (array_keys($selected) as $key) {
+                $selected[$key] = array_values(array_map('intval', (array) ($old[$key] ?? [])));
+            }
+        }
+
+        return ['pickerModules' => $modules, 'pickerSelected' => $selected];
+    }
+
+    /**
+     * The categories ticked in the form, per module — or null when the form did not send
+     * the picker (then the app's links are left untouched). Rejects unknown ids and two
+     * categories with the same name in one module (an app may have only one "Birthday").
+     *
+     * @return array<string, int[]>|null
+     */
+    private function categoryLinks(Request $request): ?array
+    {
+        if (!$request->boolean('categories_submitted')) {
+            return null;
+        }
+        $input  = $request->input('categories', []);
+        $input  = is_array($input) ? $input : [];
+        $links  = [];
+        $errors = [];
+
+        foreach (ModuleRegistry::all() as $key => $cfg) {
+            $flat = !empty($cfg['flat']);
+            $ids  = array_values(array_unique(array_map('intval', array_filter((array) ($input[$key] ?? []), 'is_numeric'))));
+            $cats = $ids ? ModuleRegistry::linkModel($key)::whereIn('id', $ids)->get(['id', 'name']) : collect();
+
+            if ($cats->count() !== count($ids)) {
+                $what = $flat ? strtolower($cfg['item_title']) : 'categories';
+                $errors["categories.{$key}"] = "Some selected {$cfg['title']} {$what} no longer exist — please pick again.";
+            }
+            // One "Birthday" category per app per module (flat items like fonts are not limited).
+            $dupe = $flat ? null : $cats->groupBy(fn ($c) => mb_strtolower(trim($c->name)))->first(fn ($g) => $g->count() > 1);
+            if ($dupe) {
+                $errors["categories.{$key}"] = "{$cfg['title']}: you picked more than one category named \"{$dupe->first()->name}\". An app can have only one category with the same name — keep just one.";
+            }
+            $links[$key] = $cats->pluck('id')->all();
+        }
+
+        if ($errors) {
+            throw \Illuminate\Validation\ValidationException::withMessages($errors);
+        }
+
+        return $links;
+    }
+
+    /** Write the links into app_category, one module at a time (other modules untouched). */
+    private function saveCategoryLinks(MobileApp $app, ?array $links): void
+    {
+        if ($links === null) {
+            return;
+        }
+        foreach ($links as $key => $ids) {
+            $app->categoriesOf($key)->sync($ids);
+        }
     }
 
     public function destroy(int $id): RedirectResponse
@@ -80,6 +190,11 @@ class AppController extends Controller
         // left with no apps is exclusive to this app → delete it with its items + files.
         $removed = 0;
         foreach (ModuleRegistry::all() as $module => $cfg) {
+            // Flat modules (Font, Doodle): just unlink — the fonts/doodles stay for other apps.
+            if (!empty($cfg['flat'])) {
+                $app->categoriesOf($module)->detach();
+                continue;
+            }
             $categories = $cfg['category_model']::whereHas('apps', fn ($a) => $a->where('apps.id', $app->id))->get();
             foreach ($categories as $category) {
                 $category->apps()->detach($app->id);
@@ -112,7 +227,7 @@ class AppController extends Controller
     {
         $out = [];
         foreach (ModuleRegistry::all() as $key => $cfg) {
-            $type   = (new $cfg['category_model'])->getMorphClass();
+            $type   = (new (ModuleRegistry::linkModel($key)))->getMorphClass();
             $counts = \Illuminate\Support\Facades\DB::table('app_category')
                 ->where('category_type', $type)
                 ->selectRaw('app_id, COUNT(*) as c')
@@ -134,8 +249,8 @@ class AppController extends Controller
     private function appModules(): array
     {
         $out = [];
-        foreach (ModuleRegistry::all() as $cfg) {
-            $cats = $cfg['category_model']::with('apps:id')->whereHas('apps')->orderBy('name')->get();
+        foreach (ModuleRegistry::all() as $key => $cfg) {
+            $cats = ModuleRegistry::linkModel($key)::with('apps:id')->whereHas('apps')->orderBy('name')->get();
             foreach ($cats as $cat) {
                 foreach ($cat->apps as $app) {
                     $out[$app->id][$cfg['title']] ??= ['title' => $cfg['title'], 'icon' => $cfg['icon'], 'categories' => []];

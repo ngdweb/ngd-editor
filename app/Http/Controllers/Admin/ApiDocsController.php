@@ -76,9 +76,38 @@ class ApiDocsController extends Controller
     {
         $groups = [];
         foreach (ModuleRegistry::all() as $key => $cfg) {
+            // Flat modules (Font, Doodle): no categories → ONE endpoint returning the app's items.
+            if (!empty($cfg['flat'])) {
+                $groups[] = [
+                    'key'       => $key,
+                    'title'     => $cfg['title'],
+                    'icon'      => $cfg['icon'],
+                    'endpoints' => [[
+                        'name'        => "Get {$cfg['item_title']}",
+                        'path'        => "{$key}/{$cfg['api_items']}",
+                        'description' => "Every active {$cfg['item_singular']} selected for this app (package name + platform). {$cfg['title']} has no categories.",
+                        'params'      => [
+                            ['key' => 'package_name', 'type' => 'string', 'example' => 'com.example.app', 'required' => true],
+                            ['key' => 'platform', 'type' => 'string · android | ios', 'example' => 'android', 'required' => true],
+                        ],
+                        'response'    => [
+                            'status'  => true,
+                            'message' => "{$cfg['item_title']} fetched successfully.",
+                            'app'     => ['app_name' => 'Example App', 'package_name' => 'com.example.app'],
+                            'total'   => 1,
+                            'data'    => [$this->sampleItem($key)],
+                        ],
+                    ]],
+                ];
+                continue;
+            }
+
             $categorySample = ['id' => 1, 'name' => 'Birthday', 'image_url' => 'https://your-domain.com/upload/' . $cfg['title'] . '/Birthday/cover.webp', 'items_count' => 12];
             if (!empty($cfg['category_orientation'])) {
                 $categorySample['orientation'] = 'portrait';
+            }
+            if (!empty($cfg['category_paid'])) {
+                $categorySample['is_paid'] = false;
             }
             // getCategories also returns each category's latest 5 items.
             $categorySample['items'] = !empty($cfg['gallery'])
@@ -96,7 +125,7 @@ class ApiDocsController extends Controller
                         'description' => "All active {$cfg['title']} categories of the app that owns this package name. Each category includes a preview of its latest 5 items.",
                         'params'      => [
                             ['key' => 'package_name', 'type' => 'string', 'example' => 'com.example.app', 'required' => true],
-                            ['key' => 'platform', 'type' => 'string · android | ios', 'example' => 'android', 'required' => false],
+                            ['key' => 'platform', 'type' => 'string · android | ios', 'example' => 'android', 'required' => true],
                         ],
                         'response'    => [
                             'status'  => true,
@@ -115,7 +144,9 @@ class ApiDocsController extends Controller
                         'response'    => [
                             'status'   => true,
                             'message'  => 'Data fetched successfully.',
-                            'category' => ['id' => 1, 'name' => 'Birthday'] + (!empty($cfg['category_orientation']) ? ['orientation' => 'portrait'] : []),
+                            'category' => ['id' => 1, 'name' => 'Birthday']
+                                + (!empty($cfg['category_orientation']) ? ['orientation' => 'portrait'] : [])
+                                + (!empty($cfg['category_paid']) ? ['is_paid' => false] : []),
                             'total'    => 1,
                             'data'     => [$this->sampleItem($key)],
                         ],
@@ -139,6 +170,10 @@ class ApiDocsController extends Controller
             'video-template' => ['id' => 5, 'category_id' => 1, 'title' => 'Happy Birthday', 'is_paid' => false, 'thumbnail_url' => $u('thumbnails/hb.webp'), 'zip_url' => $u('zips/hb.zip'), 'video_url' => $u('extracted/5-abc123/res/data.html'), 'width' => '1080', 'height' => '1920', 'total_image_count' => 4, 'total_editable' => 3, 'json' => ['elements' => ['...']]],
             'ai-image'       => ['id' => 5, 'category_id' => 1, 'image_url' => $u('images/portrait.webp'), 'prompt' => 'A watercolor portrait ...'],
             'ai-video'       => ['id' => 5, 'category_id' => 1, 'video_url' => $u('videos/dance.mp4'), 'thumbnail_url' => $u('thumbnails/thumb.jpg'), 'prompt' => 'Make the person dance ...'],
+            'sticker'        => $u('Birthday/balloon.webp'),
+            'font'           => ['id' => 5, 'name' => 'Pacifico', 'is_paid' => false, 'preview_url' => $u('previews/pacifico.webp'), 'font_url' => $u('files/Pacifico.ttf')],
+            'doodle'         => ['id' => 5, 'name' => 'Heart', 'doodle_type' => 'image', 'is_paid' => false, 'image_url' => $u('images/heart.webp')],
+            'filter'         => ['id' => 5, 'category_id' => 1, 'name' => 'Warm Glow', 'is_paid' => false, 'saturation' => 1.2, 'brightness' => 8.0, 'contrast' => 1.1, 'red' => 1.1, 'green' => 1.0, 'blue' => 0.9],
             default          => [],
         };
     }

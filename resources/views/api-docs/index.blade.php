@@ -39,7 +39,7 @@
                     <ul class="ps-3 mb-0 text-muted">
                         <li>All endpoints are <b>POST</b> (form-data or JSON body).</li>
                         <li>Header: <span class="mono">Authorization: Bearer &lt;token&gt;</span></li>
-                        <li><span class="mono">package_name</span> decides which app's data is returned — other apps' categories are never exposed.</li>
+                        <li><span class="mono">package_name</span> + <span class="mono">platform</span> (<span class="mono">android</span> / <span class="mono">ios</span>, both required on getCategories) decide which app's data is returned — other apps' categories are never exposed.</li>
                         <li>Only <b>active</b> apps, categories and items are returned.</li>
                     </ul>
                 </div>
@@ -51,7 +51,7 @@
         <div class="panel-head">
             <div>
                 <h2>Endpoints</h2>
-                <div class="sub">{{ count($groups) * 2 }} endpoints · 2 per module</div>
+                <div class="sub">{{ collect($groups)->sum(fn ($g) => count($g['endpoints'])) }} endpoints · 2 per module, 1 for modules without categories</div>
             </div>
         </div>
         <div class="panel-body">
