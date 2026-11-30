@@ -1196,8 +1196,8 @@ class AdminModulesTest extends TestCase
         $this->post("/font/fonts/{$saved->id}/toggle", ['field' => 'is_paid'])->assertJson(['value' => true]);
         $this->post("/filter/filters/{$f->id}/toggle", ['field' => 'name'])->assertStatus(422);
 
-        // Filter form + list render the live preview / swatch.
-        $this->get("/filter/filters/{$f->id}/edit")->assertOk()->assertSee('feColorMatrix', false)->assertSee('Try on your own photo');
+        // Filter form has no live preview; the list still shows each filter's swatch.
+        $this->get("/filter/filters/{$f->id}/edit")->assertOk()->assertSee('Adjustments')->assertDontSee('Live preview')->assertDontSee('Try on your own photo');
         $this->get('/filter/filters')->assertOk()->assertSee('class="flt-swatch"', false)->assertSee('Import CSV');
     }
 
