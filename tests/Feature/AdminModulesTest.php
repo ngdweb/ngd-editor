@@ -413,7 +413,9 @@ class AdminModulesTest extends TestCase
 
         // API: categories only for the package's app.
         $res = $this->postJson("/api/v1/{$module}/getCategories", ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->assertOk();
-        $res->assertJsonPath('status', true)->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $category->id)->assertJsonPath('data.0.items_count', 1);
+        // items_count = what getXByCategory returns: images for gallery modules (2 uploaded), records otherwise.
+        $res->assertJsonPath('status', true)->assertJsonCount(1, 'data')->assertJsonPath('data.0.id', $category->id)
+            ->assertJsonPath('data.0.items_count', !empty($cfg['gallery']) ? 2 : 1);
         $this->assertStringContainsString('/upload/', $res->json('data.0.image_url'));
         // getCategories also previews the category's items (≤ 5).
         $this->assertNotEmpty($res->json('data.0.items'));
@@ -1142,9 +1144,13 @@ class AdminModulesTest extends TestCase
         $this->get("/sticker/categories/{$cat->id}/edit")->assertOk()->assertSee('name="is_paid"', false);
 
         // getCategories carries the pack's Free/Paid flag.
-        $this->post('/sticker/stickers', ['category_id' => $cat->id, 'status' => 1, 'new_images' => [$this->webp('a')]])->assertSessionDoesntHaveErrors();
+        $six = array_map(fn ($n) => $this->webp("s{$n}"), range(1, 6));
+        $this->post('/sticker/stickers', ['category_id' => $cat->id, 'status' => 1, 'new_images' => $six])->assertSessionDoesntHaveErrors();
         $this->postJson('/api/v1/sticker/getCategories', ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())
-            ->assertJsonPath('data.0.is_paid', true);
+            ->assertJsonPath('data.0.is_paid', true)
+            // items_count = the 6 stickers (not the 1 record holding them); preview still capped at 5.
+            ->assertJsonPath('data.0.items_count', 6)->assertJsonCount(5, 'data.0.items');
+        $this->postJson('/api/v1/sticker/getStickersByCategory', ['category_id' => $cat->id], $this->bearer())->assertJsonPath('total', 6);
 
         // Toggle from the list flips it; status toggling still works.
         $this->post("/sticker/categories/{$cat->id}/toggle", ['field' => 'is_paid'])->assertJson(['value' => false]);

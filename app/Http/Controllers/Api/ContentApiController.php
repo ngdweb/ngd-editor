@@ -38,8 +38,17 @@ class ContentApiController extends Controller
             ->get();
 
         // Each category also carries a preview of its latest 5 items.
-        $data = $categories->map(function ($category) use ($module) {
-            return $category->toApiArray() + ['items' => $this->latestItems($category, $module)];
+        $isGallery = !empty($cfg['gallery']);
+        $data = $categories->map(function ($category) use ($module, $isGallery) {
+            $row = $category->toApiArray();
+            // Gallery modules (Frame, Baby Backdrop, Sticker) keep ONE record per category holding
+            // all its images, so items_count is the number of images — what getXByCategory returns.
+            if ($isGallery) {
+                $record = $category->items()->active()->first();
+                $row['items_count'] = $record ? count($record->apiImages()) : 0;
+            }
+
+            return $row + ['items' => $this->latestItems($category, $module)];
         })->values();
 
         return response()->json([
