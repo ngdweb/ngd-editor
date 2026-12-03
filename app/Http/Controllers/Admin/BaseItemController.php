@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Admin\Concerns\ListsRecords;
+use App\Http\Controllers\Admin\Concerns\ReordersItems;
 use App\Http\Controllers\Controller;
 use App\Models\BaseItem;
 use App\Models\MobileApp;
@@ -21,6 +22,7 @@ use Illuminate\View\View;
 abstract class BaseItemController extends Controller
 {
     use ListsRecords;
+    use ReordersItems;
 
     protected string $module;
 
@@ -79,8 +81,8 @@ abstract class BaseItemController extends Controller
 
     public function index(Request $request): View
     {
-        // Newest added OR most recently edited shows first.
-        $query = $this->itemModel()::query()->with('category.apps')->orderByDesc('updated_at')->orderByDesc('id');
+        // Sortable modules: manual drag order; the rest: newest added / most recently edited first.
+        $query = $this->itemModel()::query()->with('category.apps')->ordered();
 
         if (($s = $this->searchTerm($request)) !== '') {
             $query->where(function ($w) use ($s) {

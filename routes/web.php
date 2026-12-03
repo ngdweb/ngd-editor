@@ -58,8 +58,13 @@ Route::middleware('auth')->group(function () {
         // ── Module items (frames, templates, backdrops, ...) ─────────────
         foreach (ModuleRegistry::all() as $key => $cfg) {
             $slug = $cfg['item_slug'];
-            Route::prefix($key)->name("{$key}.items.")->controller($cfg['item_controller'])->group(function () use ($slug) {
+            $sortable = !empty($cfg['sortable']);
+            Route::prefix($key)->name("{$key}.items.")->controller($cfg['item_controller'])->group(function () use ($slug, $sortable) {
                 Route::get($slug, 'index')->name('index');
+                // Save the drag order of the list (Font, Doodle, Filter).
+                if ($sortable) {
+                    Route::post("{$slug}/reorder", 'reorder')->name('reorder');
+                }
                 Route::get("{$slug}/create", 'create')->name('create');
                 Route::post($slug, 'store')->name('store');
                 Route::get("{$slug}/{id}/edit", 'edit')->name('edit');

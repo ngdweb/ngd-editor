@@ -5,7 +5,9 @@ namespace App\Models;
 /** A font (flat — no category, as in AI-collage-maker): .ttf/.otf file, optional preview, Free/Paid. */
 class Font extends FlatItem
 {
-    protected $casts = ['status' => 'boolean', 'is_paid' => 'boolean'];
+    public static bool $sortable = true;
+
+    protected $casts = ['status' => 'boolean', 'is_paid' => 'boolean', 'sort_order' => 'integer'];
 
     /** Accepted font file extensions. */
     public const EXTENSIONS = ['ttf', 'otf'];

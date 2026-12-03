@@ -18,6 +18,9 @@ abstract class FlatItem extends Model
 {
     protected $guarded = ['id'];
 
+    /** Items of a "sortable" module carry a manual sort_order set by drag in the list. */
+    public static bool $sortable = false;
+
     /** The apps that get this item. */
     public function apps(): MorphToMany
     {
@@ -28,6 +31,17 @@ abstract class FlatItem extends Model
     public function scopeActive(Builder $q): Builder
     {
         return $q->where('status', true);
+    }
+
+    /**
+     * List / API order. Sortable modules follow the manual sort_order (new items, 0,
+     * show first); the rest fall back to newest-added / most-recently-edited first.
+     */
+    public function scopeOrdered(Builder $q): Builder
+    {
+        return static::$sortable
+            ? $q->orderBy('sort_order')->orderByDesc('id')
+            : $q->orderByDesc('updated_at')->orderByDesc('id');
     }
 
     abstract public function toApiArray(): array;

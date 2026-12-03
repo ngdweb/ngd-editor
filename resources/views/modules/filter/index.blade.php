@@ -4,14 +4,16 @@
     <a href="{{ route('filter.items.import') }}" class="btn btn-soft"><i class="bi bi-filetype-csv me-1"></i>Import CSV</a>
 @endsection
 
+@section('tbody-attrs') data-reorder="{{ route($module . '.items.reorder') }}" data-allow-drag @endsection
+
 @section('thead')
     <th>#</th><th>Preview</th><th>Name</th><th>Values</th><th>Category</th><th>Type</th><th>Status</th><th class="text-end">Actions</th>
 @endsection
 
 @section('tbody')
     @forelse ($items as $item)
-        <tr>
-            <td class="id-badge">{{ $item->id }}</td>
+        <tr draggable="true" data-row-id="{{ $item->id }}">
+            <td class="id-badge">{{ $item->id }}<i class="bi bi-grip-vertical drag-grip ms-2" title="Drag to reorder"></i></td>
             <td>@include('modules.filter._swatch', ['uid' => 'row' . $item->id, 'matrix' => $item->colorMatrix()])</td>
             <td class="fw-semibold">{{ $item->name }}</td>
             <td>
@@ -32,6 +34,8 @@
         <tr><td colspan="8"><div class="empty-state"><i class="bi {{ $cfg['icon'] }}"></i>No filters found. Add one, or import your CSV.</div></td></tr>
     @endforelse
 @endsection
+
+@include('partials.item-reorder')
 
 @push('styles')
 <style>

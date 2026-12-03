@@ -154,6 +154,7 @@ class ModuleRegistry
                 'item_title'      => 'Fonts',
                 'item_singular'   => 'Font',
                 'api_items'       => 'getFonts',
+                'sortable'        => true,
             ],
             'doodle' => [
                 'title'           => 'Doodle',
@@ -165,6 +166,7 @@ class ModuleRegistry
                 'item_title'      => 'Doodles',
                 'item_singular'   => 'Doodle',
                 'api_items'       => 'getDoodles',
+                'sortable'        => true,
             ],
             'filter' => [
                 'title'           => 'Filter',
@@ -176,6 +178,7 @@ class ModuleRegistry
                 'item_title'      => 'Filters',
                 'item_singular'   => 'Filter',
                 'api_items'       => 'getFiltersByCategory',
+                'sortable'        => true,
             ],
         ];
     }

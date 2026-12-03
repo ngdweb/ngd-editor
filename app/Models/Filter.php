@@ -5,9 +5,11 @@ namespace App\Models;
 /** A colour filter: six adjustment values the app applies to a photo (no file). */
 class Filter extends BaseItem
 {
+    public static bool $sortable = true;
+
     protected static string $categoryModel = FilterCategory::class;
     protected $casts = [
-        'status' => 'boolean', 'is_paid' => 'boolean',
+        'status' => 'boolean', 'is_paid' => 'boolean', 'sort_order' => 'integer',
         'saturation' => 'float', 'brightness' => 'float', 'contrast' => 'float',
         'red' => 'float', 'green' => 'float', 'blue' => 'float',
     ];

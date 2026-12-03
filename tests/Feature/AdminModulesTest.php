@@ -1327,6 +1327,68 @@ class AdminModulesTest extends TestCase
         $api()->assertJsonPath('total', 0);
     }
 
+    /** Drag-reorder on the flat Font / Doodle list: the order is saved and the API follows it. */
+    #[DataProvider('flatModules')]
+    public function test_flat_items_reorder_and_api_follows(string $module): void
+    {
+        $this->actingAs($this->admin);
+        $cfg  = ModuleRegistry::get($module);
+        $slug = $cfg['item_slug'];
+        // Fresh uploads per item (an UploadedFile can only be sent once).
+        $payload = fn (string $n) => $module === 'font'
+            ? ['name' => $n, 'status' => 1, 'file' => $this->font()]
+            : ['name' => $n, 'status' => 1, 'doodle_type' => 'line', 'image' => $this->webp($n)];
+
+        // Three items, created oldest → newest.
+        $ids = [];
+        foreach (['Alpha', 'Beta', 'Gamma'] as $n) {
+            $this->post("/{$module}/{$slug}", $payload($n))->assertSessionDoesntHaveErrors();
+            $ids[$n] = $cfg['item_model']::where('name', $n)->value('id');
+        }
+        $this->assignCategories($this->mobileApp, $module, array_values($ids))->assertSessionDoesntHaveErrors();
+
+        $apiNames = fn () => collect($this->postJson("/api/v1/{$module}/{$cfg['api_items']}",
+            ['package_name' => 'com.test.demo', 'platform' => 'android'], $this->bearer())->json('data'))->pluck('name')->all();
+
+        // Default: newest first.
+        $this->assertSame(['Gamma', 'Beta', 'Alpha'], $apiNames());
+
+        // Drag into Alpha, Beta, Gamma → saved and returned in that order (admin list too).
+        $this->postJson("/{$module}/{$slug}/reorder", ['order' => [$ids['Alpha'], $ids['Beta'], $ids['Gamma']]])
+            ->assertOk()->assertJson(['success' => true]);
+        $this->assertSame(['Alpha', 'Beta', 'Gamma'], $apiNames());
+        $this->get("/{$module}/{$slug}")->assertOk()->assertSeeInOrder(['Alpha', 'Beta', 'Gamma']);
+
+        // A brand-new item (sort_order 0) shows first, ahead of the arranged ones.
+        $this->post("/{$module}/{$slug}", $payload('Delta'))->assertSessionDoesntHaveErrors();
+        $this->assignCategories($this->mobileApp, $module, array_values($cfg['item_model']::pluck('id')->all()))->assertSessionDoesntHaveErrors();
+        $this->assertSame(['Delta', 'Alpha', 'Beta', 'Gamma'], $apiNames());
+    }
+
+    /** Drag-reorder on the Filter list: the saved order is what getFiltersByCategory returns. */
+    public function test_filter_items_reorder_and_api_follows(): void
+    {
+        $this->actingAs($this->admin);
+        $cat = \App\Models\FilterCategory::create(['name' => 'Warm', 'status' => true]);
+        $neutral = ['saturation' => 1, 'brightness' => 0, 'contrast' => 1, 'red' => 1, 'green' => 1, 'blue' => 1];
+
+        $ids = [];
+        foreach (['One', 'Two', 'Three'] as $n) {
+            $this->post('/filter/filters', ['category_id' => $cat->id, 'name' => $n, 'status' => 1] + $neutral)
+                ->assertSessionDoesntHaveErrors();
+            $ids[$n] = \App\Models\Filter::where('name', $n)->value('id');
+        }
+
+        $names = fn () => collect($this->postJson('/api/v1/filter/getFiltersByCategory', ['category_id' => $cat->id], $this->bearer())->json('data'))->pluck('name')->all();
+
+        $this->assertSame(['Three', 'Two', 'One'], $names());                // newest first by default
+        $this->postJson('/filter/filters/reorder', ['order' => [$ids['One'], $ids['Two'], $ids['Three']]])->assertOk();
+        $this->assertSame(['One', 'Two', 'Three'], $names());                // now in the saved order
+
+        // Non-sortable modules have no reorder endpoint.
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('frame.items.reorder'));
+    }
+
     public function test_deleting_an_app_unlinks_its_fonts_but_keeps_them(): void
     {
         $this->actingAs($this->admin);

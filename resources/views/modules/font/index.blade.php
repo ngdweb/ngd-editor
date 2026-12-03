@@ -1,5 +1,7 @@
 @extends('layouts.module-index', ['searchPlaceholder' => 'Search font name or #id…'])
 
+@section('tbody-attrs') data-reorder="{{ route($module . '.items.reorder') }}" data-allow-drag @endsection
+
 @section('thead')
     <th>#</th><th>Preview</th><th>Font name</th><th>Font file</th><th>Apps</th><th>Type</th><th>Status</th><th class="text-end">Actions</th>
 @endsection
@@ -7,8 +9,8 @@
 @section('tbody')
     @forelse ($items as $item)
         @php $family = 'ngd-font-' . $item->id; @endphp
-        <tr>
-            <td class="id-badge">{{ $item->id }}</td>
+        <tr draggable="true" data-row-id="{{ $item->id }}">
+            <td class="id-badge">{{ $item->id }}<i class="bi bi-grip-vertical drag-grip ms-2" title="Drag to reorder"></i></td>
             <td>
                 {{-- Declared inline so rows loaded by AJAX search/pagination get their font too. --}}
                 <style>@font-face { font-family: '{{ $family }}'; src: url('{{ $item->fileUrl('file') }}'); font-display: swap; }</style>
@@ -28,6 +30,8 @@
         <tr><td colspan="8"><div class="empty-state"><i class="bi {{ $cfg['icon'] }}"></i>No fonts found.</div></td></tr>
     @endforelse
 @endsection
+
+@include('partials.item-reorder')
 
 @push('styles')
 <style>

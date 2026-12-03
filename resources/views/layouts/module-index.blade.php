@@ -30,7 +30,7 @@
             <div class="table-responsive">
                 <table class="table table-x">
                     <thead><tr>@yield('thead')</tr></thead>
-                    <tbody>@yield('tbody')</tbody>
+                    <tbody @yield('tbody-attrs')>@yield('tbody')</tbody>
                 </table>
             </div>
             @include('partials.pager', ['p' => $items])

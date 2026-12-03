@@ -70,8 +70,8 @@ class ContentApiController extends Controller
             return $record ? array_slice($record->apiImages(), 0, 5) : [];
         }
 
-        // Newest added / most recently edited first — identical to the admin item list.
-        return $category->items()->active()->orderByDesc('updated_at')->orderByDesc('id')->limit(5)->get()
+        // Same order as the admin item list (manual for sortable modules, else newest first).
+        return $category->items()->active()->ordered()->limit(5)->get()
             ->map->toApiArray()->values()->all();
     }
 
@@ -95,8 +95,8 @@ class ContentApiController extends Controller
             return $this->fail('Category not found.', 404);
         }
 
-        // Same order as the admin item list: newest added / most recently edited first.
-        $items = $category->items()->active()->orderByDesc('updated_at')->orderByDesc('id')->get();
+        // Same order as the admin item list (manual for sortable modules, else newest first).
+        $items = $category->items()->active()->ordered()->get();
 
         // Gallery modules store one image list per category: return its flat image list
         // (backdrops → image URLs; frames → {frame_url, thumbnail_url} pairs).
@@ -134,11 +134,11 @@ class ContentApiController extends Controller
             return $this->fail('Invalid package name.', 404);
         }
 
-        // Newest added / most recently edited first — identical to the admin list.
+        // Same order as the admin list (manual drag order for sortable modules).
         $data = $cfg['item_model']::query()
             ->whereHas('apps', fn ($a) => $a->where('apps.id', $app->id))
             ->active()
-            ->orderByDesc('updated_at')->orderByDesc('id')
+            ->ordered()
             ->get()->map->toApiArray()->values();
 
         $what = strtolower($cfg['item_title']);
