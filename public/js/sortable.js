@@ -9,14 +9,10 @@
  *
  *   ngdSortable(container, {
  *       item:   '.pe-row',          // what gets reordered
- *       handle: '[data-drag]',      // grab area (defaults to the whole item)
- *       cancel: 'button, input',    // never start a drag from these (clicks still work)
+ *       handle: '[data-drag]',      // grab area (defaults to the item)
  *       axis:   'y' | 'x',          // list (default) or horizontal/grid
  *       onReorder(itemsInOrder, movedEl)   // after a move settles
  *   })
- *
- * Grab the whole item by default; pass `cancel` to keep its real controls
- * (upload boxes, delete buttons, switches) clickable while everything else drags.
  *
  * Safe to call again on the same container (re-init replaces the old binding),
  * so it works after the list is reloaded over AJAX.
@@ -29,7 +25,6 @@
         opts = opts || {};
         const itemSel   = opts.item || '[data-sortable-item]';
         const handleSel = opts.handle || null;
-        const cancelSel = opts.cancel || null;
         const axis      = opts.axis === 'x' ? 'x' : 'y';
         const onReorder = typeof opts.onReorder === 'function' ? opts.onReorder : null;
 
@@ -40,8 +35,6 @@
 
         function onDown(e) {
             if (e.button != null && e.button !== 0) return;       // left / touch only
-            // Never start a drag from a real control (upload box, delete, switch) — let it click.
-            if (cancelSel && e.target.closest(cancelSel)) return;
             const start = handleSel ? e.target.closest(handleSel) : e.target.closest(itemSel);
             if (!start) return;
             const item = start.closest(itemSel);

@@ -196,12 +196,34 @@
         });
     });
 
+    // Put dropped files onto an <input type=file> and fire change so previews/validation run.
+    // (A <label> wrapping the input does NOT forward an OS file drop on its own — we must do it.)
+    window.ngdDropFiles = function (input, fileList) {
+        if (!input || !fileList || !fileList.length) return false;
+        const dt = new DataTransfer();
+        (input.multiple ? [...fileList] : [fileList[0]]).forEach((f) => dt.items.add(f));
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+    };
+
+    // Stop the browser from navigating away when a file is dropped anywhere on the page.
+    // Our own drop zones handle their drops first (and preventDefault too); this catches the misses.
+    ['dragover', 'drop'].forEach((ev) => document.addEventListener(ev, (e) => {
+        if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault();
+    }));
+
     /* ── File drop zones + image previews ───────────────── */
     document.querySelectorAll('.drop').forEach((drop) => {
         const input = drop.querySelector('input[type=file]');
         if (!input) return;
-        ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.add('drag')));
-        ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('drag')));
+        ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('drag'); }));
+        ['dragleave', 'dragend'].forEach((ev) => drop.addEventListener(ev, () => drop.classList.remove('drag')));
+        drop.addEventListener('drop', (e) => {
+            e.preventDefault();
+            drop.classList.remove('drag');
+            window.ngdDropFiles(input, e.dataTransfer && e.dataTransfer.files);
+        });
         input.addEventListener('change', () => {
             const files = [...input.files];
             const name = drop.querySelector('.fname');

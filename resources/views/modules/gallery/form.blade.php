@@ -88,7 +88,7 @@
     // shown here is the order that gets saved and returned by the API. Pointer-based
     // (mouse + touch) so it works the same on desktop and touch screens.
     if (window.ngdSortable) {
-        ngdSortable(gallery, { item: '.g-item', cancel: '[data-remove]', axis: 'x' });
+        ngdSortable(gallery, { item: '.g-item', handle: '[data-drag]', axis: 'x' });
     }
 
     // On submit, record the exact tile order as order[] tokens the server rebuilds from:

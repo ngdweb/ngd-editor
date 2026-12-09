@@ -26,15 +26,15 @@
                 <span class="pe-drag drag-grip" data-drag title="Drag to reorder"><i class="bi bi-grip-vertical"></i></span>
                 <span class="pe-num"></span>
                 <input type="hidden" class="pe-slot" value="{{ $idx }}">
-                <label class="pe-box filled" title="Click to replace">
+                <label class="pe-box filled" title="Drop a .webp here or click to replace">
                     <input type="file" class="pe-file" data-kind="frame" accept="image/webp" hidden>
                     <img class="pe-img" src="{{ $frameUrls[$idx] ?? '' }}" alt="">
-                    <span class="pe-cap">Frame · <i class="bi bi-arrow-repeat"></i> replace</span>
+                    <span class="pe-cap">Frame · <i class="bi bi-arrow-repeat"></i> drop or click to replace</span>
                 </label>
-                <label class="pe-box filled" title="Click to replace">
+                <label class="pe-box filled" title="Drop a .webp here or click to replace">
                     <input type="file" class="pe-file" data-kind="thumbnail" accept="image/webp" hidden>
                     <img class="pe-img" src="{{ $thumbUrls[$idx] ?? '' }}" alt="">
-                    <span class="pe-cap">Thumbnail · <i class="bi bi-arrow-repeat"></i> replace</span>
+                    <span class="pe-cap">Thumbnail · <i class="bi bi-arrow-repeat"></i> drop or click to replace</span>
                 </label>
                 @if ($hasCount)
                     <div class="pe-count"><span class="fr-label">Count</span><input type="number" class="pe-count-input form-control form-control-sm" min="1" max="100" value="{{ $pair['count'] ?? 1 }}"></div>
@@ -54,12 +54,12 @@
             <label class="pe-box empty">
                 <input type="file" class="pe-file" data-kind="frame" accept="image/webp" hidden>
                 <img class="pe-img" alt="" hidden>
-                <span class="pe-cap"><i class="bi bi-cloud-arrow-up"></i> Frame — click to upload</span>
+                <span class="pe-cap"><i class="bi bi-cloud-arrow-up"></i> Frame — drop or click to upload</span>
             </label>
             <label class="pe-box empty">
                 <input type="file" class="pe-file" data-kind="thumbnail" accept="image/webp" hidden>
                 <img class="pe-img" alt="" hidden>
-                <span class="pe-cap"><i class="bi bi-cloud-arrow-up"></i> Thumbnail — click to upload</span>
+                <span class="pe-cap"><i class="bi bi-cloud-arrow-up"></i> Thumbnail — drop or click to upload</span>
             </label>
             @if ($hasCount)
                 <div class="pe-count"><span class="fr-label">Count</span><input type="number" class="pe-count-input form-control form-control-sm" min="1" max="100" value="1"></div>
@@ -123,10 +123,30 @@
         box.classList.remove('empty'); box.classList.add('filled');
     });
 
-    // Drag reorder — pointer-based (mouse + touch). Grab anywhere on the row except the
-    // upload boxes and buttons (so those still click); the grip is just the visual cue.
+    // Drop an image file straight onto a Frame/Thumbnail box to upload it (not just click).
+    // Dropping fires the input's change event above, which validates .webp and shows the preview.
+    rowsEl.addEventListener('dragover', (e) => {
+        const box = e.target.closest('.pe-box');
+        if (!box || !e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
+        e.preventDefault();
+        box.classList.add('drag');
+    });
+    rowsEl.addEventListener('dragleave', (e) => {
+        const box = e.target.closest('.pe-box');
+        if (box && !box.contains(e.relatedTarget)) box.classList.remove('drag');
+    });
+    rowsEl.addEventListener('drop', (e) => {
+        const box = e.target.closest('.pe-box');
+        if (!box) return;
+        e.preventDefault();
+        box.classList.remove('drag');
+        const input = box.querySelector('.pe-file');
+        if (window.ngdDropFiles) ngdDropFiles(input, e.dataTransfer && e.dataTransfer.files);
+    });
+
+    // Drag reorder — pointer-based (mouse + touch), grabbed by the grip handle.
     if (window.ngdSortable) {
-        ngdSortable(rowsEl, { item: '.pe-row', cancel: '.pe-box, button, input', axis: 'y', onReorder: renumber });
+        ngdSortable(rowsEl, { item: '.pe-row', handle: '[data-drag]', axis: 'y', onReorder: renumber });
     }
 
     // On submit: validate, then give inputs aligned keys in DOM order.
