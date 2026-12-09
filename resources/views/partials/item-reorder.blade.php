@@ -30,7 +30,7 @@
             if (!window.ngdSortable) return;
             ngdSortable(tb, {
                 item: 'tr[data-row-id]',
-                handle: '[data-drag]',
+                cancel: 'a, button, input, label, select, .form-check',
                 axis: 'y',
                 onReorder: () => save(tb),
             });
@@ -43,6 +43,8 @@
 })();
 </script>
 <style>
+    tbody[data-reorder] tr[data-row-id] { cursor: grab; }
+    tbody[data-reorder] tr[data-row-id]:active { cursor: grabbing; }
     tbody[data-reorder] tr.ngd-dragging { opacity: .45; }
 </style>
 @endpush

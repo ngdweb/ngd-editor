@@ -165,9 +165,9 @@
         [...list.querySelectorAll('.order-item')].forEach((li, i) => { li.querySelector('.oi-pos').textContent = i + 1; });
     }
 
-    // Pointer-based reorder (mouse + touch), grabbed by the grip handle.
+    // Pointer-based reorder (mouse + touch). Grab anywhere on the row; the grip is the cue.
     if (window.ngdSortable) {
-        ngdSortable(list, { item: '.order-item', handle: '[data-drag]', axis: 'y', onReorder: renumber });
+        ngdSortable(list, { item: '.order-item', axis: 'y', onReorder: renumber });
     }
 
     document.getElementById('order-save').addEventListener('click', async (e) => {

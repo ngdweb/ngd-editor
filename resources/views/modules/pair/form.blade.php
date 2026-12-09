@@ -123,9 +123,10 @@
         box.classList.remove('empty'); box.classList.add('filled');
     });
 
-    // Drag reorder — pointer-based (mouse + touch), grabbed by the grip handle.
+    // Drag reorder — pointer-based (mouse + touch). Grab anywhere on the row except the
+    // upload boxes and buttons (so those still click); the grip is just the visual cue.
     if (window.ngdSortable) {
-        ngdSortable(rowsEl, { item: '.pe-row', handle: '[data-drag]', axis: 'y', onReorder: renumber });
+        ngdSortable(rowsEl, { item: '.pe-row', cancel: '.pe-box, button, input', axis: 'y', onReorder: renumber });
     }
 
     // On submit: validate, then give inputs aligned keys in DOM order.
