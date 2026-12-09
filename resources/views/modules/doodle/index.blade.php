@@ -8,8 +8,8 @@
 
 @section('tbody')
     @forelse ($items as $item)
-        <tr draggable="true" data-row-id="{{ $item->id }}">
-            <td class="id-badge">{{ $item->id }}<i class="bi bi-grip-vertical drag-grip ms-2" title="Drag to reorder"></i></td>
+        <tr data-row-id="{{ $item->id }}">
+            <td class="id-badge">{{ $item->id }}<i class="bi bi-grip-vertical drag-grip ms-2" data-drag title="Drag to reorder"></i></td>
             <td>@include('partials.thumb', ['url' => $item->fileUrl('image'), 'class' => 'thumb-lg'])</td>
             <td class="fw-semibold">{{ $item->name }}</td>
             <td>

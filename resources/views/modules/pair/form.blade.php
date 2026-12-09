@@ -20,9 +20,10 @@
     @error('frame_files.*')<div class="text-danger small mb-2">{{ $message }}</div>@enderror
     @error('thumb_files.*')<div class="text-danger small mb-2">{{ $message }}</div>@enderror
 
-    <div id="pe-rows" data-allow-drag>
+    <div id="pe-rows">
         @foreach ($saved as $idx => $pair)
-            <div class="pe-row {{ $hasCount ? 'has-count' : '' }}" draggable="true" data-row data-ref="{{ $idx }}">
+            <div class="pe-row {{ $hasCount ? 'has-count' : '' }}" data-row data-ref="{{ $idx }}">
+                <span class="pe-drag drag-grip" data-drag title="Drag to reorder"><i class="bi bi-grip-vertical"></i></span>
                 <span class="pe-num"></span>
                 <input type="hidden" class="pe-slot" value="{{ $idx }}">
                 <label class="pe-box filled" title="Click to replace">
@@ -46,7 +47,8 @@
     <button type="button" class="btn btn-soft btn-sm mt-1" id="pe-add"><i class="bi bi-plus-lg me-1"></i>Add image</button>
 
     <template id="pe-row-tpl">
-        <div class="pe-row {{ $hasCount ? 'has-count' : '' }}" draggable="true" data-row data-ref="new">
+        <div class="pe-row {{ $hasCount ? 'has-count' : '' }}" data-row data-ref="new">
+            <span class="pe-drag drag-grip" data-drag title="Drag to reorder"><i class="bi bi-grip-vertical"></i></span>
             <span class="pe-num"></span>
             <input type="hidden" class="pe-slot" value="new">
             <label class="pe-box empty">
@@ -121,22 +123,10 @@
         box.classList.remove('empty'); box.classList.add('filled');
     });
 
-    // Drag reorder.
-    let dragged = null;
-    rowsEl.addEventListener('dragstart', (e) => {
-        dragged = e.target.closest('.pe-row');
-        if (!dragged) return e.preventDefault();
-        dragged.classList.add('dragging');
-    });
-    rowsEl.addEventListener('dragend', () => { dragged?.classList.remove('dragging'); dragged = null; renumber(); });
-    rowsEl.addEventListener('dragover', (e) => {
-        if (!dragged) return;
-        e.preventDefault();
-        const over = e.target.closest('.pe-row');
-        if (!over || over === dragged) return;
-        const r = over.getBoundingClientRect();
-        over.parentNode.insertBefore(dragged, (e.clientY - r.top) > r.height / 2 ? over.nextSibling : over);
-    });
+    // Drag reorder — pointer-based (mouse + touch), grabbed by the grip handle.
+    if (window.ngdSortable) {
+        ngdSortable(rowsEl, { item: '.pe-row', handle: '[data-drag]', axis: 'y', onReorder: renumber });
+    }
 
     // On submit: validate, then give inputs aligned keys in DOM order.
     form.addEventListener('submit', (e) => {

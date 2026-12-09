@@ -14,13 +14,14 @@
         <label class="form-label m-0">{{ ucfirst($noun) }}s <span class="text-muted fw-normal" id="img-count"></span></label>
         <small class="text-muted"><i class="bi bi-arrows-move"></i> Drag saved images to change the order</small>
     </div>
-    <div class="gallery mb-3" id="gallery" data-allow-drag>
+    <div class="gallery mb-3" id="gallery">
         {{-- Saved images are referenced by their position, never by their real path. --}}
         @php $saved = $item->images ?? []; $savedUrls = $item->exists ? $item->imageUrls() : []; @endphp
         @foreach (old('existing', array_keys($saved)) as $idx)
             @continue(!isset($saved[(int) $idx]))
-            <div class="g-item" draggable="true" data-existing="{{ (int) $idx }}">
+            <div class="g-item" data-existing="{{ (int) $idx }}">
                 <input type="hidden" name="existing[]" value="{{ (int) $idx }}">
+                <span class="g-drag drag-grip" data-drag title="Drag to reorder"><i class="bi bi-grip-vertical"></i></span>
                 <img src="{{ $savedUrls[(int) $idx] ?? '' }}" alt="">
                 <button type="button" class="g-del" title="Remove" data-remove><i class="bi bi-x-lg"></i></button>
                 <span class="g-tag">Saved</span>
@@ -63,8 +64,7 @@
             if (pending.some((p) => p.file === file)) return;
             const tile = document.createElement('div');
             tile.className = 'g-item new';
-            tile.setAttribute('draggable', 'true');
-            tile.innerHTML = '<img alt=""><button type="button" class="g-del" title="Remove" data-remove><i class="bi bi-x-lg"></i></button><span class="g-tag">New</span>';
+            tile.innerHTML = '<span class="g-drag drag-grip" data-drag title="Drag to reorder"><i class="bi bi-grip-vertical"></i></span><img alt=""><button type="button" class="g-del" title="Remove" data-remove><i class="bi bi-x-lg"></i></button><span class="g-tag">New</span>';
             tile.querySelector('img').src = URL.createObjectURL(file);
             gallery.insertBefore(tile, anchor);
             anchor = tile.nextSibling;
@@ -84,25 +84,12 @@
         refresh();
     });
 
-    // Drag & drop re-ordering of ALL tiles (saved + new). The order shown here is the
-    // order that gets saved and returned by the API.
-    let dragged = null;
-    gallery.addEventListener('dragstart', (e) => {
-        dragged = e.target.closest('.g-item');
-        if (!dragged) return e.preventDefault();
-        dragged.classList.add('dragging');
-        e.dataTransfer.effectAllowed = 'move';
-    });
-    gallery.addEventListener('dragend', () => { dragged?.classList.remove('dragging'); dragged = null; });
-    gallery.addEventListener('dragover', (e) => {
-        if (!dragged) return;
-        e.preventDefault();
-        const over = e.target.closest('.g-item');
-        if (!over || over === dragged) return;
-        const r = over.getBoundingClientRect();
-        const after = (e.clientX - r.left) > r.width / 2;
-        over.parentNode.insertBefore(dragged, after ? over.nextSibling : over);
-    });
+    // Re-ordering of ALL tiles (saved + new), grabbed by the grip handle. The order
+    // shown here is the order that gets saved and returned by the API. Pointer-based
+    // (mouse + touch) so it works the same on desktop and touch screens.
+    if (window.ngdSortable) {
+        ngdSortable(gallery, { item: '.g-item', handle: '[data-drag]', axis: 'x' });
+    }
 
     // On submit, record the exact tile order as order[] tokens the server rebuilds from:
     //   e:<savedIndex> for a kept image, n:<newFileIndex> for a fresh upload.

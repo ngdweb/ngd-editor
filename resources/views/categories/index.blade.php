@@ -93,10 +93,10 @@
                 </div>
                 <div class="modal-body">
                     <p class="text-muted small mb-3">Drag the categories into the order you want. This is the order the API returns them in.</p>
-                    <ul class="order-list" id="order-list" data-allow-drag>
+                    <ul class="order-list" id="order-list">
                         @foreach ($allOrdered as $c)
-                            <li class="order-item" draggable="true" data-id="{{ $c->id }}">
-                                <span class="oi-handle"><i class="bi bi-grip-vertical"></i></span>
+                            <li class="order-item" data-id="{{ $c->id }}">
+                                <span class="oi-handle drag-grip" data-drag><i class="bi bi-grip-vertical"></i></span>
                                 @include('partials.thumb', ['url' => $c->imageUrl(), 'class' => 'thumb-sm'])
                                 <span class="oi-name">{{ $c->name }}</span>
                                 <span class="oi-pos"></span>
@@ -165,17 +165,10 @@
         [...list.querySelectorAll('.order-item')].forEach((li, i) => { li.querySelector('.oi-pos').textContent = i + 1; });
     }
 
-    let dragged = null;
-    list.addEventListener('dragstart', (e) => { dragged = e.target.closest('.order-item'); dragged?.classList.add('dragging'); });
-    list.addEventListener('dragend', () => { dragged?.classList.remove('dragging'); dragged = null; renumber(); });
-    list.addEventListener('dragover', (e) => {
-        if (!dragged) return;
-        e.preventDefault();
-        const over = e.target.closest('.order-item');
-        if (!over || over === dragged) return;
-        const r = over.getBoundingClientRect();
-        over.parentNode.insertBefore(dragged, (e.clientY - r.top) > r.height / 2 ? over.nextSibling : over);
-    });
+    // Pointer-based reorder (mouse + touch), grabbed by the grip handle.
+    if (window.ngdSortable) {
+        ngdSortable(list, { item: '.order-item', handle: '[data-drag]', axis: 'y', onReorder: renumber });
+    }
 
     document.getElementById('order-save').addEventListener('click', async (e) => {
         const btn = e.currentTarget;

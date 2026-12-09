@@ -9,8 +9,8 @@
 @section('tbody')
     @forelse ($items as $item)
         @php $family = 'ngd-font-' . $item->id; @endphp
-        <tr draggable="true" data-row-id="{{ $item->id }}">
-            <td class="id-badge">{{ $item->id }}<i class="bi bi-grip-vertical drag-grip ms-2" title="Drag to reorder"></i></td>
+        <tr data-row-id="{{ $item->id }}">
+            <td class="id-badge">{{ $item->id }}<i class="bi bi-grip-vertical drag-grip ms-2" data-drag title="Drag to reorder"></i></td>
             <td>
                 {{-- Declared inline so rows loaded by AJAX search/pagination get their font too. --}}
                 <style>@font-face { font-family: '{{ $family }}'; src: url('{{ $item->fileUrl('file') }}'); font-display: swap; }</style>
